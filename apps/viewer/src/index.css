@@ -1,0 +1,54 @@
+:root {
+  --text: #1f2328;
+  --muted: #6e7781;
+  --bg: #ffffff;
+  --panel: #f6f8fa;
+  --border: #d0d7de;
+  --accent: #0969da;
+  --err: #cf222e;
+  --ok: #1a7f37;
+  font: 14px/1.5 system-ui, sans-serif;
+  color-scheme: light dark;
+  color: var(--text);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --accent: #58a6ff;
+    --err: #ff7b72;
+    --ok: #56d364;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 15px; margin: 0; font-family: ui-monospace, monospace; }
+.pick { border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; background: var(--panel); }
+.pick input { display: none; }
+.empty, .app > .err { padding: 16px; }
+main { flex: 1; display: grid; grid-template-columns: 280px 1fr; min-height: 0; }
+nav { border-right: 1px solid var(--border); overflow-y: auto; }
+.row { display: block; width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; cursor: pointer; font: inherit; }
+.row.on { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
+.row span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+section { padding: 12px 16px; overflow: auto; }
+section > p { margin: 2px 0 12px; }
+ul { list-style: none; margin: 0; padding-left: 18px; border-left: 1px solid var(--border); }
+ul.tree { padding-left: 0; border-left: 0; }
+.call, .edge { font-family: ui-monospace, monospace; font-size: 12.5px; white-space: nowrap; display: flex; gap: 8px; align-items: baseline; padding: 1px 0; }
+.edge { padding-left: 26px; color: var(--accent); }
+.toggle { width: 18px; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; font: inherit; }
+.toggle:disabled { cursor: default; }
+.name { font-weight: 600; }
+.where, .time { color: var(--muted); }
+.args { max-width: 40ch; overflow: hidden; text-overflow: ellipsis; }
+.ret { color: var(--ok); max-width: 50ch; overflow: hidden; text-overflow: ellipsis; }
+.err { color: var(--err); }
+.tag { color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-size: 11px; }

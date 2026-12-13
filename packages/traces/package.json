@@ -1,0 +1,34 @@
+{
+  "name": "@human/traces",
+  "version": "0.1.0",
+  "description": "Record what a Node.js process actually did, call by call, for agents to read.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "bin": {
+    "traces": "./dist/cli.js"
+  },
+  "exports": {
+    "./register": "./dist/register.js",
+    "./view": "./dist/view/index.js",
+    "./types": "./dist/types.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "typescript": "^6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.16"
+  }
+}
