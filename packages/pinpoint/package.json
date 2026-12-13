@@ -1,18 +1,20 @@
 {
-  "name": "@human/traces",
+  "name": "pinpoint-cli",
   "version": "0.1.0",
   "description": "Record what a Node.js process actually did, call by call, for agents to read.",
+  "keywords": ["trace", "tracing", "debugging", "agent", "cli", "node"],
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.15.0"
   },
   "bin": {
-    "traces": "./dist/cli.js"
+    "pinpoint": "./dist/cli.js"
   },
   "exports": {
     "./register": "./dist/register.js",
     "./view": "./dist/view/index.js",
+    "./browser": "./dist/view/browser.js",
     "./types": "./dist/types.js",
     "./package.json": "./package.json"
   },
@@ -20,9 +22,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "prepack": "npm run build"
+    "prepack": "npm run build && cp ../../README.md README.md"
   },
   "dependencies": {
     "typescript": "^6.0.3"

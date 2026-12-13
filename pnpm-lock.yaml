@@ -8,11 +8,20 @@ importers:
 
   .: {}
 
+  apps/site:
+    devDependencies:
+      typescript:
+        specifier: ~7.0.2
+        version: 7.0.2
+      vite:
+        specifier: ^8.4.0
+        version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)
+
   apps/viewer:
     dependencies:
-      '@human/traces':
+      pinpoint-cli:
         specifier: workspace:*
-        version: link:../../packages/traces
+        version: link:../../packages/pinpoint
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -42,7 +51,7 @@ importers:
         specifier: ^8.4.0
         version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)
 
-  packages/traces:
+  packages/pinpoint:
     dependencies:
       typescript:
         specifier: ^6.0.3

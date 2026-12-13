@@ -20,7 +20,7 @@ const decodeSegment = (segment: string): number[] => {
   let shift = 0;
   for (const ch of segment) {
     const digit = B64V.get(ch);
-    if (digit === undefined) throw new Error(`traces: bad base64 VLQ digit "${ch}"`);
+    if (digit === undefined) throw new Error(`pinpoint: bad base64 VLQ digit "${ch}"`);
     value += (digit & 31) * 2 ** shift;
     if (digit & 32) shift += 5;
     else {

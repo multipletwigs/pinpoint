@@ -1,0 +1,43 @@
+:root {
+  --bg: #0e0e0e; --fg: #e6e6e6; --text: #a1a1a1; --dim: #6b6b6b; --line: #262626; --box: #121212; --bar: #2c2c2c; --accent: #5fd0a5; --err: #ff8f80;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #fcfcfc; --fg: #111; --text: #5c5c5c; --dim: #999; --line: #e4e4e4; --box: #f6f6f6; --bar: #dcdcdc; --accent: #0a7a55; --err: #c2392b; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
+main { max-width: 42rem; margin: 0 auto; padding: 5rem 1.25rem 3rem; }
+h1 { font-size: 1.375rem; font-weight: 600; color: var(--fg); margin: 0 0 0.6rem; letter-spacing: -0.01em; }
+p { margin: 0 0 1.5rem; text-wrap: pretty; }
+.label { margin-bottom: 0.6rem; }
+code, pre, input, .screen, .bar, .line { font-family: var(--mono); }
+.dim { color: var(--dim); }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+.run { display: flex; align-items: center; gap: 0.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.6rem 0.6rem 1rem; margin-bottom: 1.5rem; font-size: 0.875rem; }
+.run code { flex: 1; min-width: 0; color: var(--fg); white-space: nowrap; overflow-x: auto; }
+#copy { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 6px; color: var(--dim); }
+#copy:hover { color: var(--fg); }
+#copy.copied { color: var(--accent); }
+
+.log { margin: 0; background: var(--box); border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem 1rem; overflow-x: auto; font: 0.69rem/1.65 var(--mono); color: var(--text); scrollbar-color: var(--line) transparent; }
+/* On a wide screen every tree line fits, and the one long note wraps. A phone scrolls sideways so the tree keeps its shape. */
+@media (min-width: 44rem) { .log { white-space: pre-wrap; } }
+.log:focus-visible { outline: 1px solid var(--dim); }
+.req { color: var(--accent); }
+.piece { opacity: 0; transition: opacity 0.18s; }
+.piece.in { opacity: 1; }
+.again { margin: 0.5rem 0 0; text-align: right; font-size: 0.8rem; }
+.again button { color: var(--dim); }
+.again button:hover:not(:disabled) { color: var(--fg); }
+.again button:disabled { opacity: 0; cursor: default; }
+.prompt { color: var(--fg); }
+.err { color: var(--err); }
+
+footer { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; border-top: 1px solid var(--line); margin-top: 2rem; padding-top: 1.4rem; font-size: 0.875rem; }
+@media (max-width: 34rem) {
+  main { padding-top: 2.5rem; }
+}

@@ -1,7 +1,7 @@
-import { SourceMap, type SourceMapPayload } from "node:module";
+import { createRequire, SourceMap, type SourceMapPayload } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import type TS from "typescript";
 import { readInlineMap, shiftMappings, writeInlineMap, type InsertsByLine } from "./sourcemap.ts";
 import type { Site } from "./types.ts";
 
@@ -20,34 +20,57 @@ export interface TransformResult {
   unmapped: number;
 }
 
-type WrappedFn = ts.FunctionDeclaration | ts.FunctionExpression | ts.MethodDeclaration | ts.ArrowFunction;
+/**
+ * One insertion: `before`, then the site's id if `site` is not -1, then `after`, placed at
+ * offset `pos` (which is on 0-based `line`, `column`) of the source without its inline map.
+ */
+export type PlanEdit = [pos: number, line: number, column: number, before: string, site: number, after: string];
+
+/** Everything needed to rewrite one exact source text, with no parser. Plain JSON, so it can be cached. */
+export interface Plan {
+  sites: Site[];
+  /** In the order they are applied. */
+  edits: PlanEdit[];
+  skipped: Record<string, number>;
+  unmapped: number;
+}
+
+// The TypeScript parser is by far the most expensive thing the recorder loads, and a cached plan
+// does not need it. It is loaded on the first call to plan(), with require: importing it would
+// also make Node scan the 9 MB file for export names.
+let ts: typeof TS;
+const loadParser = (): void => {
+  ts ??= createRequire(import.meta.url)("typescript") as typeof TS;
+};
+
+type WrappedFn = TS.FunctionDeclaration | TS.FunctionExpression | TS.MethodDeclaration | TS.ArrowFunction;
 type Kind = "fn" | "arrow" | "generator" | "constructor" | "accessor";
 
 const CATCH = "}catch(__te){__t.th(__tc,__te);throw __te}finally{__t.ex(__tc)}";
 const CATCH_ASYNC = "}catch(__te){__t.th(__tc,__te);throw __te}finally{__t.ea(__tc)}";
 
-const textOf = (name: ts.Node | undefined): string | undefined =>
+const textOf = (name: TS.Node | undefined): string | undefined =>
   name && "text" in name && typeof name.text === "string" ? name.text : undefined;
 
-const boundNames = (binding: ts.BindingName, out: string[]): string[] => {
+const boundNames = (binding: TS.BindingName, out: string[]): string[] => {
   if (ts.isIdentifier(binding)) out.push(binding.text);
   else for (const el of binding.elements) if (!ts.isOmittedExpression(el)) boundNames(el.name, out);
   return out;
 };
 
-const calleeName = (callee: ts.Expression): string =>
+const calleeName = (callee: TS.Expression): string =>
   ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : "call";
 
-const isWrappable = (n: ts.Node): n is WrappedFn =>
+const isWrappable = (n: TS.Node): n is WrappedFn =>
   ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n) || ts.isArrowFunction(n);
 
-const enclosingFnName = (n: ts.Node): string | null => {
+const enclosingFnName = (n: TS.Node): string | null => {
   for (let p = n.parent; p; p = p.parent) if (isWrappable(p)) return nameOf(p);
   return null;
 };
 
 /** Parent of `n`, looking through wrappers that do not change the value: `(f)`, `f as T`, `f satisfies T`, `f!`. */
-const valueParent = (n: ts.Node): { parent: ts.Node; child: ts.Node } => {
+const valueParent = (n: TS.Node): { parent: TS.Node; child: TS.Node } => {
   let child = n;
   let parent = n.parent;
   while (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent) || ts.isNonNullExpression(parent)) {
@@ -82,7 +105,7 @@ function nameOf(n: WrappedFn): string {
   return "<anon>";
 }
 
-const kindOf = (n: ts.Node): Kind | null => {
+const kindOf = (n: TS.Node): Kind | null => {
   if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n))
     return !n.body ? null : n.asteriskToken ? "generator" : "fn";
   if (ts.isArrowFunction(n)) return "arrow";
@@ -91,12 +114,12 @@ const kindOf = (n: ts.Node): Kind | null => {
   return null;
 };
 
-const isFunctionLike = (n: ts.Node): boolean =>
+const isFunctionLike = (n: TS.Node): boolean =>
   ts.isFunctionLike(n) && !ts.isFunctionTypeNode(n) && !ts.isConstructorTypeNode(n);
 
-const isDirective = (s: ts.Statement): boolean => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression);
+const isDirective = (s: TS.Statement): boolean => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression);
 
-const scriptKindOf = (file: string, compiled: boolean): ts.ScriptKind => {
+const scriptKindOf = (file: string, compiled: boolean): TS.ScriptKind => {
   if (/\.[mc]?tsx$/.test(file)) return compiled ? ts.ScriptKind.JSX : ts.ScriptKind.TSX;
   if (/\.jsx$/.test(file)) return ts.ScriptKind.JSX;
   return compiled || /\.[mc]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
@@ -104,22 +127,24 @@ const scriptKindOf = (file: string, compiled: boolean): ts.ScriptKind => {
 
 interface Edit {
   pos: number;
-  text: string;
+  before: string;
+  site: number;
+  after: string;
   /** Opens a wrapper (as opposed to closing one). */
   pre: boolean;
   depth: number;
 }
 
 /**
- * Rewrites every plain and arrow function in `src` so it reports its entry, return value and exit
- * to the global `__t`. Pure: the same input gives the same output, and nothing is recorded here.
+ * Works out how to rewrite every plain and arrow function in `src` so it reports its entry, return
+ * value and exit to the global `__t`. Pure: the same input gives the same plan.
  *
  * `src` may be JavaScript compiled by another loader (with an inline source map, which is used for
- * labels and rebuilt for the new columns) or source as written, TypeScript included (labels come
- * from the file's own lines). No inserted text contains a newline, so line numbers never move.
+ * labels) or source as written, TypeScript included (labels come from the file's own lines).
+ * No inserted text contains a newline, so line numbers never move.
  */
-export function transform(src: string, file: string, options: TransformOptions): TransformResult {
-  const { root } = options;
+export function plan(src: string, file: string, root: string): Plan {
+  loadParser();
   const inline = readInlineMap(src);
   const body = inline ? src.slice(0, inline.index) : src;
   const map = inline ? new SourceMap(inline.payload as unknown as SourceMapPayload) : null;
@@ -147,14 +172,15 @@ export function transform(src: string, file: string, options: TransformOptions):
   };
 
   const sites: Site[] = [];
-  const skipped: Record<string, number> = {};
+  // No prototype: one of the kinds is "constructor", which a plain object already has.
+  const skipped = Object.create(null) as Record<string, number>;
   let unmapped = 0;
   const edits: Edit[] = [];
-  const add = (pos: number, text: string, pre: boolean, depth: number) => edits.push({ pos, text, pre, depth });
+  const add = (pos: number, before: string, pre: boolean, depth: number, site = -1, after = "") => edits.push({ pos, before, site, after, pre, depth });
   /** One entry per enclosing function: is it instrumented, i.e. is `__tc` in scope for its returns? */
   const fnStack: boolean[] = [];
 
-  const wrap = (n: WrappedFn, kind: "fn" | "arrow", id: number, depth: number) => {
+  const wrap = (n: WrappedFn, kind: "fn" | "arrow", site: number, depth: number) => {
     const isAsync = n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
     const args = kind === "arrow" ? `[${n.parameters.flatMap((p) => boundNames(p.name, [])).join(",")}]` : "arguments";
     const b = n.body!;
@@ -163,24 +189,24 @@ export function transform(src: string, file: string, options: TransformOptions):
       while (directives < b.statements.length && isDirective(b.statements[directives]!)) directives++;
       const start = directives ? b.statements[directives - 1]!.end : b.getStart(sf) + 1;
       const end = b.end - 1;
-      const [pre, suf] = isAsync
-        ? [`return __t.ca(${id},${args},async(__tc)=>{try{`, `${CATCH_ASYNC}})`]
-        : [`const __tc=__t.en(${id},${args});try{`, CATCH];
-      if (start === end) add(end, pre + suf, true, depth);
+      const [open, rest, suf] = isAsync
+        ? ["return __t.ca(", `,${args},async(__tc)=>{try{`, `${CATCH_ASYNC}})`]
+        : ["const __tc=__t.en(", `,${args});try{`, CATCH];
+      if (start === end) add(end, open, true, depth, site, rest + suf);
       else {
-        add(start, pre, true, depth);
+        add(start, open, true, depth, site, rest);
         add(end, suf, false, depth);
       }
     } else {
-      const [pre, suf] = isAsync
-        ? [`__t.ca(${id},${args},async(__tc)=>{try{return __t.rv(__tc,(`, `))${CATCH_ASYNC}})`]
-        : [`{const __tc=__t.en(${id},${args});try{return __t.rv(__tc,(`, `))${CATCH}}`];
-      add(b.getStart(sf), pre, true, depth);
+      const [open, rest, suf] = isAsync
+        ? ["__t.ca(", `,${args},async(__tc)=>{try{return __t.rv(__tc,(`, `))${CATCH_ASYNC}})`]
+        : ["{const __tc=__t.en(", `,${args});try{return __t.rv(__tc,(`, `))${CATCH}}`];
+      add(b.getStart(sf), open, true, depth, site, rest);
       add(b.end, suf, false, depth);
     }
   };
 
-  const walk = (n: ts.Node, depth: number) => {
+  const walk = (n: TS.Node, depth: number) => {
     const kind = kindOf(n);
     let pushed = false;
     if (kind === "fn" || kind === "arrow") {
@@ -188,7 +214,7 @@ export function transform(src: string, file: string, options: TransformOptions):
       const site = siteOf(fn);
       fnStack.push(site !== null);
       pushed = true;
-      if (site) wrap(fn, kind, options.firstId + sites.push(site) - 1, depth);
+      if (site) wrap(fn, kind, sites.push(site) - 1, depth);
       else unmapped++;
     } else {
       if (kind) skipped[kind] = (skipped[kind] ?? 0) + 1;
@@ -198,29 +224,57 @@ export function transform(src: string, file: string, options: TransformOptions):
       }
     }
     if (ts.isReturnStatement(n) && n.expression && fnStack.at(-1)) {
-      add(n.expression.getStart(sf), "__t.rv(__tc,(", true, depth);
+      // Compact code writes `return(x)` or `return"x"`: the wrapper must not join onto the keyword.
+      const at = n.expression.getStart(sf);
+      add(at, /\s/.test(src[at - 1] ?? " ") ? "__t.rv(__tc,(" : " __t.rv(__tc,(", true, depth);
       add(n.expression.end, "))", false, depth);
     }
     ts.forEachChild(n, (c) => walk(c, depth + 1));
     if (pushed) fnStack.pop();
   };
   walk(sf, 0);
-  if (!edits.length) return { code: src, sites, skipped, unmapped };
 
   // At one position: closers before openers; outer openers first, inner closers first.
   edits.sort((a, b) => a.pos - b.pos || (a.pre === b.pre ? (a.pre ? a.depth - b.depth : b.depth - a.depth) : a.pre ? 1 : -1));
+  return {
+    sites,
+    edits: edits.map((e): PlanEdit => {
+      const { line, character } = sf.getLineAndCharacterOfPosition(e.pos);
+      return [e.pos, line, character, e.before, e.site, e.after];
+    }),
+    skipped,
+    unmapped,
+  };
+}
+
+/**
+ * Rewrites `src` by a plan made for exactly this text. `plan.sites[i]` gets id `firstId + i`.
+ * If `src` carries an inline source map, its columns are moved to match the insertions.
+ */
+export function apply(src: string, { edits }: Plan, firstId: number): string {
+  if (!edits.length) return src;
+  const inline = readInlineMap(src);
+  const body = inline ? src.slice(0, inline.index) : src;
   let code = "";
   let last = 0;
   const inserts: InsertsByLine = new Map();
-  for (const e of edits) {
-    code += body.slice(last, e.pos) + e.text;
-    last = e.pos;
-    const { line, character } = sf.getLineAndCharacterOfPosition(e.pos);
-    let list = inserts.get(line);
-    if (!list) inserts.set(line, (list = []));
-    list.push([character, e.text.length]);
+  for (const [pos, line, column, before, site, after] of edits) {
+    const text = site === -1 ? before : `${before}${firstId + site}${after}`;
+    code += body.slice(last, pos) + text;
+    last = pos;
+    if (inline) {
+      const list = inserts.get(line);
+      if (list) list.push([column, text.length]);
+      else inserts.set(line, [[column, text.length]]);
+    }
   }
   code += body.slice(last);
   if (inline) code += writeInlineMap({ ...inline.payload, mappings: shiftMappings(inline.payload.mappings, inserts) });
-  return { code, sites, skipped, unmapped };
+  return code;
+}
+
+/** plan() then apply(), for callers that do not cache. */
+export function transform(src: string, file: string, options: TransformOptions): TransformResult {
+  const p = plan(src, file, options.root);
+  return { code: apply(src, p, options.firstId), sites: p.sites, skipped: p.skipped, unmapped: p.unmapped };
 }
