@@ -1,12 +1,13 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { openPlanCache } from "./cache.ts";
 import { readConfig, type Config } from "./config.ts";
 import { createRuleSource } from "./control.ts";
 import { installEdges } from "./edges.ts";
 import { createRuntime } from "./runtime.ts";
+import { externalMapUrl, type RawSourceMap } from "./sourcemap.ts";
 import { apply, plan } from "./transform.ts";
 import type { Site, TraceMeta, TraceStats } from "./types.ts";
 
@@ -22,7 +23,11 @@ export function install(config: Config = readConfig()): void {
   mkdirSync(path.dirname(config.out), { recursive: true });
 
   // Site 0 is the root of the startup trace; the functions of each file follow as it loads.
-  const sites: Site[] = [{ file: "", line: 0, name: "startup" }];
+  // Site 1 is the root of a request whose calls the framework starts one by one (Next.js).
+  const sites: Site[] = [
+    { file: "", line: 0, name: "startup" },
+    { file: "", line: 0, name: "request" },
+  ];
   const stats: TraceStats = {
     files: 0,
     wrapped: 0,
@@ -56,12 +61,33 @@ export function install(config: Config = readConfig()): void {
     },
     createRuleSource(config.out, config.app),
     0,
+    1,
   );
   scope.__t = runtime.api;
   installEdges(runtime);
 
   const cache = openPlanCache(config.cacheDir, config.root);
   const rootPrefixes = config.roots.map((dir) => dir + path.sep);
+  const bundlePrefixes = config.bundles.map((dir) => dir + path.sep);
+  // How a bundle's map names a file under a root. Most chunks hold only packages; this tells
+  // from the map's text, before any of it is parsed.
+  const rootUrls = config.roots.map((dir) => `${pathToFileURL(dir).href}/`);
+  /**
+   * The map a built file points at, when that map is a file of its own. "foreign" when the map
+   * names its sources by URL and none is the app's: the file holds only other people's code.
+   */
+  const builtMap = (src: string, file: string): { text: string; payload: RawSourceMap } | "foreign" | undefined => {
+    const url = externalMapUrl(src);
+    if (url === null) return undefined;
+    try {
+      const text = readFileSync(path.resolve(path.dirname(file), decodeURIComponent(url)), "utf8");
+      if (text.includes("file://") && !rootUrls.some((root) => text.includes(root))) return "foreign";
+      return { text, payload: JSON.parse(text) as RawSourceMap };
+    } catch {
+      // No map to read: the file is recorded as it is if it is in a root, and left alone if not.
+      return undefined;
+    }
+  };
   registerHooks({
     load(url, context, nextLoad) {
       // Depending on registration order, another loader (tsx) has either already compiled this
@@ -69,13 +95,17 @@ export function install(config: Config = readConfig()): void {
       const result = nextLoad(url, context);
       if (!url.startsWith("file://") || url.includes("/node_modules/") || result.source == null) return result;
       const file = fileURLToPath(url);
-      if (!SOURCE_FILE.test(file) || !rootPrefixes.some((prefix) => file.startsWith(prefix))) return result;
+      const inRoot = rootPrefixes.some((prefix) => file.startsWith(prefix));
+      if (!SOURCE_FILE.test(file) || !(inRoot || bundlePrefixes.some((prefix) => file.startsWith(prefix)))) return result;
       const src = typeof result.source === "string" ? result.source : new TextDecoder().decode(result.source);
       const start = performance.now();
-      const key = cache.key(src, file);
+      const built = builtMap(src, file);
+      if (built === "foreign" || (!built && !inRoot)) return result;
+      const map = built;
+      const key = cache.key(map ? `${src}\0${map.text}` : src, file);
       let filePlan = cache.get(key);
       if (filePlan) stats.cacheHits++;
-      else cache.set(key, (filePlan = plan(src, file, config.root)));
+      else cache.set(key, (filePlan = plan(src, file, config.root, map?.payload)));
       const code = apply(src, filePlan, sites.length);
       for (const site of filePlan.sites) sites.push(site);
       stats.files++;

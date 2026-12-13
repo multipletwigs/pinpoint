@@ -123,7 +123,9 @@ function printCompact(n: TraceNode, indent: number, p: Printer): void {
     return;
   }
   const tag = p.handles ? `${handle(n)} ` : "";
-  const result = n.err !== undefined ? ` ✗ ${n.err}` : n.ret === undefined || n.ret === "undefined" || OPAQUE.test(n.ret) ? "" : ` → ${n.ret}`;
+  // An error that came up from a call under this one is printed once, on the call that threw it.
+  const thrower = n.err !== undefined && p.handles ? n.children.findLast((c) => c.err === n.err) : undefined;
+  const result = thrower ? ` ✗ from ${handle(thrower)}` : n.err !== undefined ? ` ✗ ${n.err}` : n.ret === undefined || n.ret === "undefined" || OPAQUE.test(n.ret) ? "" : ` → ${n.ret}`;
   const took = wholeMs(n.dur);
   p.out.push(`${pad}${tag}${place(n.fn, p)}(${compactArgs(n.args)})${result}${took ? `  ${took}` : ""}${notes(n)}`);
   for (const e of n.edges ?? []) {

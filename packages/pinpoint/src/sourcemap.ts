@@ -79,5 +79,10 @@ export const readInlineMap = (src: string): InlineMap | null => {
   return { payload: JSON.parse(Buffer.from(m[1], "base64").toString()) as RawSourceMap, index: m.index };
 };
 
+const EXTERNAL = /\/\/# sourceMappingURL=(?!data:)(\S+)\s*$/;
+
+/** The file a `//# sourceMappingURL=` comment at the end of `src` names, as written; null for an inline map or none. */
+export const externalMapUrl = (src: string): string | null => EXTERNAL.exec(src.slice(-1024))?.[1] ?? null;
+
 export const writeInlineMap = (payload: RawSourceMap): string =>
   `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(payload)).toString("base64")}\n`;

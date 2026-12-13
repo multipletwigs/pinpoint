@@ -16,11 +16,13 @@ What is planned after the Node.js version ships. Nothing here is started unless 
 
 ## Bundled servers (Next.js)
 
-Tried on a Next.js 16 app with Turbopack: the recorder can rewrite the compiled chunks and the app keeps working, but calls are named after chunk files, framework and library code is mixed in, and requests are not recognised as requests. To make it usable:
+`next dev` with Turbopack works (tried on Next.js 16): pages, route handlers and middleware are recorded under their request, named after the original files. Still to do:
 
-- Read the separate `.map` file beside each chunk (only maps embedded in the file are read today), so calls name the original files and the "your code only" rule applies again.
-- Tie a trace to its request when the server starts handling it later than the recorder expects.
-- Setup in `pinpoint.json`, per app: where the compiled output is, next to the source directories. For example `"web": { "source": "apps/web/src", "build": "apps/web/.next" }`.
+- `next build` and `next start`: the production build has no source maps by default, so nothing is recorded. Decide whether to support it (`productionBrowserSourceMaps` does not cover the server) or say it is for development.
+- Webpack mode, the Pages Router and other bundlers that write a separate `.map` (Vite SSR, esbuild, tsup): expected to work the same way, not tried.
+- After a hot reload the rewritten chunk loads again and its functions are listed a second time in the meta file. Check a long editing session.
+- The framework's error overlay reads the same maps: lines are right, columns on rewritten lines are off.
+- A request whose response streams for more than 10 seconds is written in parts.
 
 ## A written trace file format
 

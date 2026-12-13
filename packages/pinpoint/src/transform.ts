@@ -2,7 +2,7 @@ import { createRequire, SourceMap, type SourceMapPayload } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type TS from "typescript";
-import { readInlineMap, shiftMappings, writeInlineMap, type InsertsByLine } from "./sourcemap.ts";
+import { readInlineMap, shiftMappings, writeInlineMap, type InsertsByLine, type RawSourceMap } from "./sourcemap.ts";
 import type { Site } from "./types.ts";
 
 export interface TransformOptions {
@@ -140,20 +140,31 @@ interface Edit {
  * value and exit to the global `__t`. Pure: the same input gives the same plan.
  *
  * `src` may be JavaScript compiled by another loader (with an inline source map, which is used for
- * labels) or source as written, TypeScript included (labels come from the file's own lines).
+ * labels), a bundle whose source map is a file of its own (passed as `external`; only functions
+ * that map to a file under `root` are rewritten, so the bundler's and its packages' code is left
+ * alone), or source as written, TypeScript included (labels come from the file's own lines).
  * No inserted text contains a newline, so line numbers never move.
  */
-export function plan(src: string, file: string, root: string): Plan {
+export function plan(src: string, file: string, root: string, external?: RawSourceMap): Plan {
   loadParser();
   const inline = readInlineMap(src);
   const body = inline ? src.slice(0, inline.index) : src;
-  const map = inline ? new SourceMap(inline.payload as unknown as SourceMapPayload) : null;
-  const sf = ts.createSourceFile(file, body, ts.ScriptTarget.Latest, true, scriptKindOf(file, inline !== null));
+  const payload = inline?.payload ?? external;
+  const map = payload ? new SourceMap(payload as unknown as SourceMapPayload) : null;
+  const sf = ts.createSourceFile(file, body, ts.ScriptTarget.Latest, true, scriptKindOf(file, payload !== undefined));
 
-  const resolveSource = (source: string): string => {
-    const sourceRoot = inline?.payload.sourceRoot;
+  /** The file a map's source names, or null when it names none (a bundler's own module, a URL). */
+  const resolveSource = (source: string): string | null => {
+    const sourceRoot = payload?.sourceRoot;
     const withRoot = sourceRoot ? `${sourceRoot.replace(/\/$/, "")}/${source}` : source;
-    if (withRoot.startsWith("file://")) return fileURLToPath(withRoot);
+    if (withRoot.startsWith("file://")) {
+      try {
+        return fileURLToPath(withRoot);
+      } catch {
+        return null;
+      }
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(withRoot)) return null;
     return path.isAbsolute(withRoot) ? withRoot : path.resolve(path.dirname(file), withRoot);
   };
 
@@ -164,7 +175,9 @@ export function plan(src: string, file: string, root: string): Plan {
     if (map) {
       const entry = map.findEntry(line, character);
       if (!("originalSource" in entry) || entry.originalSource === undefined || entry.generatedLine !== line) return null;
-      origFile = resolveSource(entry.originalSource);
+      const resolved = resolveSource(entry.originalSource);
+      if (resolved === null) return null;
+      origFile = resolved;
       origLine = entry.originalLine + 1;
     }
     if (origFile.includes(`${path.sep}node_modules${path.sep}`) || !origFile.startsWith(root + path.sep)) return null;

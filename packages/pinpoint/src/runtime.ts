@@ -24,6 +24,13 @@ export interface TraceApi {
 export interface InboundHandle {
   info: Inbound;
   root?: number;
+  /** The response has finished: calls that start later are not part of the request. */
+  done?: true;
+  /** The root counts as running until the response finishes, so the trace is not written before then. */
+  held?: true;
+  /** The root stands for the request itself (see `requestSite`), not for a call. */
+  standIn?: true;
+  timer?: NodeJS.Timeout;
 }
 
 export interface Runtime {
@@ -32,7 +39,8 @@ export interface Runtime {
   addEdge(edge: Edge): void;
   /** The next root call started in this tick belongs to this request. */
   beginInbound(info: Inbound): InboundHandle;
-  setStatus(handle: InboundHandle, status: number): void;
+  /** The response finished, or its connection closed: the request's trace can be written once its calls are done. */
+  endInbound(handle: InboundHandle, status: number | undefined): void;
   /** Writes every trace not written yet, finished or not. For process exit. */
   flushAll(): void;
   callCount(): number;
@@ -59,6 +67,8 @@ interface RootInfo {
 
 /** Startup ends when no top-level call has started for this long, or when the first request arrives. */
 const STARTUP_QUIET_MS = 1000;
+/** A response still open after this long (a stream) no longer holds its trace back. */
+const HOLD_MS = 10_000;
 
 const now = (): number => performance.now();
 const ms = (n: number): number => +n.toFixed(2);
@@ -81,6 +91,13 @@ export function createRuntime(
    * so they are written as a single trace. Omit to give each such call its own trace.
    */
   startupSite = -1,
+  /**
+   * Index in `sites` of the entry that stands for a request. Some frameworks (Next.js) start the
+   * app's code for one request in several places, none of them inside another and none in the
+   * tick the request arrived. Those calls are gathered under one root with this site. Omit to
+   * give each its own trace.
+   */
+  requestSite = -1,
 ): Runtime {
   const cap = 2 ** config.capBits;
   const mask = cap - 1;
@@ -106,6 +123,8 @@ export function createRuntime(
   const valOf: unknown[] = new Array(cap).fill(undefined);
 
   const context = new AsyncLocalStorage<number>();
+  /** The request being handled, for code that runs after the tick it arrived in. */
+  const requestContext = new AsyncLocalStorage<InboundHandle>();
   const snapshotAtCall = config.snapshot === "call";
   const contextEvery = config.syncContext === "every";
   const contextRoot = config.syncContext === "root";
@@ -145,6 +164,46 @@ export function createRuntime(
     rootInfo.set(id, { wall: Date.now() });
     startupTimer = setTimeout(checkStartup, STARTUP_QUIET_MS).unref();
     return id;
+  }
+
+  /** Opens a root that stands for `request` and lasts until its response finishes. */
+  function openRequest(request: InboundHandle): number {
+    const id = ++seq;
+    const s = id & mask;
+    siteOf[s] = requestSite;
+    parentOf[s] = 0;
+    prevOf[s] = 0;
+    t0Of[s] = now();
+    t1Of[s] = 0;
+    flagsOf[s] = 0;
+    argsOf[s] = snap([]);
+    valOf[s] = undefined;
+    prevInTraceOf[s] = 0;
+    rootOf[s] = id;
+    tailOf[s] = id;
+    pendingOf[s] = 1;
+    stats.roots++;
+    rootInfo.set(id, { wall: Date.now(), inbound: request.info });
+    request.root = id;
+    request.standIn = true;
+    hold(request);
+    return id;
+  }
+
+  function hold(request: InboundHandle): void {
+    request.held = true;
+    request.timer = setTimeout(() => letGo(request), HOLD_MS).unref();
+  }
+
+  /** Stops `request` holding its trace back. */
+  function letGo(request: InboundHandle): void {
+    clearTimeout(request.timer);
+    if (!request.held) return;
+    request.held = undefined;
+    const root = request.root!;
+    if (flushedRoots.has(root) || seq - root >= cap) return;
+    if (request.standIn) done(root);
+    else settle(root);
   }
 
   function checkStartup(): void {
@@ -187,6 +246,14 @@ export function createRuntime(
         stats.late++;
       }
     }
+    if (!parent && !inbound) {
+      // Code the framework started later in a request, outside any recorded call.
+      const request = requestContext.getStore();
+      if (request && !request.done) {
+        if (request.root && !flushedRoots.has(request.root) && seq - request.root < cap) parent = request.root;
+        else if (requestSite >= 0) parent = openRequest(request);
+      }
+    }
     if (startupOpen && !parent) {
       parent = startupRoot ||= openStartup();
       startupLast = now();
@@ -212,7 +279,13 @@ export function createRuntime(
       prevInTraceOf[s] = 0;
       stats.roots++;
       rootInfo.set(id, { wall: Date.now(), inbound: inbound?.info });
-      if (inbound) inbound.root = id;
+      if (inbound) {
+        inbound.root = id;
+        if (!inbound.held) {
+          pendingOf[s] = 1;
+          hold(inbound);
+        }
+      }
     }
     rootOf[s] = root;
     tailOf[root & mask] = id;
@@ -225,7 +298,11 @@ export function createRuntime(
     const s = id & mask;
     t1Of[s] = now();
     flagsOf[s]! |= DONE;
-    const root = rootOf[s]!;
+    settle(rootOf[s]!);
+  }
+
+  /** One thing fewer is running in `root`'s trace. When nothing is, it is written after a quiet wait. */
+  function settle(root: number): void {
     if (--pendingOf[root & mask]! > 0 || flushedRoots.has(root)) return;
     const info = rootInfo.get(root);
     if (!info) return;
@@ -580,14 +657,18 @@ export function createRuntime(
       closeStartup();
       const handle: InboundHandle = { info };
       inbound = handle;
+      requestContext.enterWith(handle);
       queueMicrotask(() => {
         if (inbound === handle) inbound = null;
       });
       return handle;
     },
-    setStatus(handle, status) {
+    endInbound(handle, status) {
+      if (handle.done) return;
+      handle.done = true;
       const info = handle.root ? rootInfo.get(handle.root) : undefined;
-      if (info) info.status = status;
+      if (info && status !== undefined) info.status = status;
+      letGo(handle);
     },
     flushAll() {
       closeStartup();

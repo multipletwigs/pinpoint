@@ -16,6 +16,11 @@ export interface Config {
   root: string;
   /** Only code under these directories is recorded. */
   roots: string[];
+  /**
+   * Where a bundler may write the code that actually runs (Next.js writes it to `.next`): the
+   * app's package. A file loaded from here is recorded if its source map names files under `roots`.
+   */
+  bundles: string[];
   out: string;
   quietMs: number;
   snapshot: Snapshot;
@@ -107,6 +112,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env, project: Projec
     app: env.PINPOINT_APP || registered || packageName(process.argv[1]),
     root,
     roots,
+    bundles: [registered ? project!.apps![registered]!.home : process.cwd()],
     out: path.resolve(env.PINPOINT_OUT ?? project?.out ?? "traces.jsonl"),
     quietMs: positiveInt("PINPOINT_QUIET_MS", env.PINPOINT_QUIET_MS, 30),
     snapshot: oneOf("PINPOINT_SNAPSHOT", env.PINPOINT_SNAPSHOT, ["ref", "call"], "ref"),

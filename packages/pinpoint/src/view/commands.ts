@@ -94,7 +94,7 @@ function show(argv: string[], load: Open): string {
   // A cut line ends in "…"; "pinpoint call <n>" has the whole value.
   const cut = width === undefined ? text : text.split("\n").map((line) => (line.length > width ? `${line.slice(0, width - 1)}…` : line)).join("\n");
   const counted = trace.calls - (trace.kept ?? trace.calls);
-  return counted <= 0 ? cut : `${cut}\n\n${counted} quick calls are counted (×N), not written. "pinpoint call <n>" opens any #n; "pinpoint --help" explains the notation.`;
+  return counted <= 0 ? cut : `${cut}\n\n${counted} quick ${counted === 1 ? "call is" : "calls are"} counted (×N), not written. "pinpoint call <n>" opens any #n; "pinpoint --help" explains the notation.`;
 }
 
 function call(argv: string[], load: Open): string {

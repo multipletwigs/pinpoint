@@ -161,11 +161,14 @@ export function installEdges(runtime: Runtime): void {
   });
 
   const inboundOf = new WeakMap<object, InboundHandle>();
-  on<HttpServerMessage>("http.server.request.start", ({ request }) => {
-    inboundOf.set(request, runtime.beginInbound({ method: request.method ?? "?", url: request.url ?? "" }));
+  on<HttpServerMessage>("http.server.request.start", ({ request, response }) => {
+    const handle = runtime.beginInbound({ method: request.method ?? "?", url: request.url ?? "" });
+    inboundOf.set(request, handle);
+    // A connection that closes before the response finishes still ends the request.
+    response.once("close", () => runtime.endInbound(handle, response.writableFinished ? response.statusCode : undefined));
   });
   on<HttpServerMessage>("http.server.response.finish", ({ request, response }) => {
     const handle = inboundOf.get(request);
-    if (handle) runtime.setStatus(handle, response.statusCode);
+    if (handle) runtime.endInbound(handle, response.statusCode);
   });
 }

@@ -92,7 +92,15 @@ A normal trace names only the calls it keeps; the rest are counted. `top` says w
 - **Startup:** everything that runs with no caller while the process starts is gathered into one `[startup]` trace.
 - **Background work:** each timer or cron tick, queue job or event handler that no request started. `pinpoint list` shows it as `[background]` with the name of the first named function it called, and `pinpoint show <part of that name>` opens it.
 
-A trace is written about 30 ms after its last call finishes. Traces still open when the process exits are written then, with unfinished calls marked `open`.
+A request's trace is written about 30 ms after its response has finished and its last call is done; other traces, about 30 ms after their last call. Traces still open when the process exits are written then, with unfinished calls marked `open`.
+
+### Next.js and other bundled servers
+
+A bundler runs its own output, not your files. When a loaded file has a source map beside it (a separate `.map` file, as `next dev` writes into `.next`), the recorder reads the map and records only the functions that come from your source, under their original file and line. The framework's code and the packages bundled with it are left alone. Register the app by its source directory, as below (`"web": "apps/web/src"`); the build folder needs no entry.
+
+A framework that starts your code for one request in several places (a layout, a page, each server component) gets one trace per request, with a `request` line at the top standing for the request itself.
+
+Tried with `next dev` on Next.js 16 (Turbopack): pages, route handlers and middleware. A production build (`next build`, `next start`) has no server source maps, so nothing is recorded there.
 
 ### Several apps
 
