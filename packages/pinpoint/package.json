@@ -1,8 +1,15 @@
 {
   "name": "usepinpoint",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Record what a Node.js process actually did, call by call, for agents to read.",
-  "keywords": ["trace", "tracing", "debugging", "agent", "cli", "node"],
+  "keywords": [
+    "trace",
+    "tracing",
+    "debugging",
+    "agent",
+    "cli",
+    "node"
+  ],
   "type": "module",
   "license": "MIT",
   "homepage": "https://pinpoint-orpin.vercel.app",
@@ -15,7 +22,7 @@
     "node": ">=22.15.0"
   },
   "bin": {
-    "pinpoint": "./dist/cli.js"
+    "pinpoint": "dist/cli.js"
   },
   "exports": {
     "./register": "./dist/register.js",
