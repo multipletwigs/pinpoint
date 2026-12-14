@@ -5,6 +5,12 @@
   "keywords": ["trace", "tracing", "debugging", "agent", "cli", "node"],
   "type": "module",
   "license": "MIT",
+  "homepage": "https://pinpoint-orpin.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/multipletwigs/pinpoint.git",
+    "directory": "packages/pinpoint"
+  },
   "engines": {
     "node": ">=22.15.0"
   },
