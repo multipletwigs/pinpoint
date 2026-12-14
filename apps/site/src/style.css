@@ -155,4 +155,8 @@ footer { margin-top: 2rem; font-size: 0.85rem; color: var(--dim); }
   :root { --top: 3rem; --row: 3.2rem; }
   main { padding-top: calc(var(--top) + 3.4rem + 3 * var(--row) + 2.5rem); }
   .sheet { padding: 1.3rem 1.1rem 1.6rem; margin-inline: -0.75rem; }
+  /* The headline starts higher on a small screen: the fades at the window's edges are shorter and the headline's own is lighter, so neither washes it out. */
+  .fade i:nth-child(1) { height: 3rem; }
+  .fade i:nth-child(2) { height: 3rem; }
+  h1 { background-image: linear-gradient(rgb(17 17 17 / 0.82), var(--fg) 60%); }
 }

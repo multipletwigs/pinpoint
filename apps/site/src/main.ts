@@ -347,6 +347,8 @@ const escape = (text: string): string => text.replace(/[&<>"]/g, (c) => ({ "&": 
 const colour = (text: string): string =>
   escape(text)
     .replace(/⇢/g, '<span class="req">⇢</span>')
+    // A phone draws the stopwatch as an emoji unless it is asked for the plain text form.
+    .replace(/⏱/g, "⏱\uFE0E")
     // In a diff, the side that threw.
     .replace(/threw .*?(?= {2}\| {2}|$)/, (thrown) => `<span class="err">${thrown}</span>`)
     .replace(/^threw: .*/, (thrown) => `<span class="err">${thrown}</span>`);
@@ -359,7 +361,7 @@ const piece = (key: string, text: string): string =>
       : `<span class="piece" data-k="${key}">${colour(text)}</span>`;
 /** A command as Claude Code shows one it runs: a bullet, then the call, typed. `name` is the key of both. */
 const prompt = (name: string, command: string): string =>
-  `<span class="piece glyph bullet" data-k="p${name}">⏺</span><span class="typed prompt" data-k="c${name}"></span><span class="untyped">${escape(`Bash(${command})`)}</span>`;
+  `<span class="piece glyph bullet" data-k="p${name}">●</span><span class="typed prompt" data-k="c${name}"></span><span class="untyped">${escape(`Bash(${command})`)}</span>`;
 /** A line of the conversation: its mark appears, then the words are typed. */
 const said = (name: string, mark: string, kind: string, words: string): string =>
   `<span class="piece glyph ${kind}" data-k="p${name}">${mark}</span><span class="typed ${kind === "you" ? "ask" : ""}" data-k="c${name}"></span><span class="untyped">${escape(words)}</span>`;
@@ -398,6 +400,21 @@ if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setInterval(() => (
 /** The mark that turns while the agent works. */
 // Each is followed by the selector that asks for the plain text form, so none is drawn as an emoji.
 const SPIN = ["·", "✢", "✻", "✽", "✻", "✢"].map((mark) => `${mark}\uFE0E`);
+/** Settles the first time a good part of the example is in the window. */
+const seen = new Promise<void>((arrived) => {
+  const demo = document.querySelector<HTMLElement>("#demo")!;
+  const look = (): void => {
+    const { top, bottom, height } = demo.getBoundingClientRect();
+    // A third of it showing is enough to start.
+    if (top > innerHeight - height / 3 || bottom < height / 3) return;
+    removeEventListener("scroll", look);
+    removeEventListener("resize", look);
+    arrived();
+  };
+  addEventListener("scroll", look, { passive: true });
+  addEventListener("resize", look);
+  look();
+});
 /** Counts the plays started. A play stops when it is no longer the newest one. */
 let plays = 0;
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
@@ -427,7 +444,7 @@ async function play(example: Example): Promise<void> {
     row("head", prompt("show", "pinpoint show")),
     ...example.trace.map(([starts, ends], i) => row("out", piece(`s${i}`, starts) + piece(`e${i}`, ends))),
     ...after.map((command, i) => session(command, `a${i}`)),
-    row("head", said("answer", "⏺", "say", example.answer)),
+    row("head", said("answer", "●", "say", example.answer)),
     row("head", `<span class="piece dim" data-k="cooked"><span class="glyph">✻</span>Cooked for 20s</span>`),
   ].join("");
   file.textContent = example.file ?? "server.ts";
@@ -488,6 +505,9 @@ async function play(example: Example): Promise<void> {
     await show("cooked", false);
     return;
   }
+  // Nothing moves until the example is on screen.
+  await seen;
+  if (stale()) return;
   await wait(400);
   // The question is typed into the box, then sent: it moves up into the conversation.
   for (const key of example.ask) {
