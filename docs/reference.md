@@ -25,7 +25,7 @@ npm install --save-dev usepinpoint    # or: pnpm add -D usepinpoint
 | `pinpoint diff <trace> <trace>` | What differs between two traces: a failing run and a passing one, or before and after a change. |
 | `pinpoint clear` | Start clean: delete the recorded traces. |
 
-`<trace>` is a number from `pinpoint list`, part of a request URL (or, for work no request started, of its function name), or `last` (the default). `pinpoint --help` has every flag and explains the notation; an agent needs nothing else to use the tool.
+`<trace>` is a number from `pinpoint list`, part of a request URL (or, for work no request started, of its function name), or `last` (the default). `pinpoint --help` has every flag and explains the notation; an agent needs nothing else to use the tool. It opens with what to do first, and `pinpoint <command> --help` prints one command's part. `pinpoint prompt` prints lines for `AGENTS.md` or `CLAUDE.md`, so the agent knows the project is recorded and looks at the trace before it reasons from the code.
 
 ### Investigating something
 
@@ -67,6 +67,7 @@ toy  GET /?org=acme → 400  8/11 calls
 - `(…)` is arguments with nothing readable in them.
 - `✗` marks a call that threw, `⇢` an outgoing HTTP request, with the start of its request and response body below.
 - `name ×N` is N quick calls that were counted, with the first and last as samples.
+- `(+64 inside those: leaf ×40, twig ×20, +4 more)` is what those quick calls went on to call: up to five functions by number of calls (three in the short form), as counts with no values.
 
 A trace with a dozen or more written calls starts with up to four lines: where it threw, its slowest calls, its outgoing requests and what was still running, each with the `#n` to open.
 
@@ -162,9 +163,45 @@ Say which trace you mean, or the next trace from any process uses the rule up. `
 pinpoint detail full --fn refreshMetrics --app worker   # the next cron tick that runs it
 ```
 
+### Pausing an app
+
+A worker that ticks every second fills the list while you are looking at the api. Stop writing its traces, and start again, without restarting anything:
+
+```sh
+pinpoint pause worker     # the worker keeps running; its traces are not written
+pinpoint pause            # what is paused
+pinpoint resume worker    # or "pinpoint resume" for every app
+```
+
+The viewer has the same switch: one button per app above the trace list. A paused app's calls are still counted in memory, so resuming needs no restart, but nothing is written and no `pinpoint detail` rule is used up. Traces already in the file stay.
+
 ### Viewer
 
-`pnpm dev` starts a page that opens a `.jsonl` file and shows each trace as a tree; click a call to see its input and output.
+`pinpoint view` opens a page in the browser that lists the traces, newest first and new ones as they are written, and shows each as a tree. Click a call to pick it; "Show values" on the line under the tree opens its arguments, its result and the bodies of the requests it made, in full, and stays open or closed as you left it.
+
+```sh
+pinpoint view                # the newest trace
+pinpoint view /orders        # the newest trace whose URL contains /orders
+pinpoint view --port 5000 --no-open
+```
+
+"Clear traces" at the top deletes the recorded traces, as `pinpoint clear` does; it asks once more before it does.
+
+**Reading the tree.** Calls that each only called the next (a stack of middleware) share one line, `#1–#14 fetch › use › requestId › …`, as in `pinpoint show`, and a call in the run that was given something readable keeps its arguments beside its name; the arrow opens the run up and each name in it can be clicked.
+
+The quick calls under a call (the `×N` lines of `pinpoint show`) are one closed line, `▸ 12 quick calls`, which opens into a row per function. A callback passed to something built in (`map→`, `then→`, `setTimeout→`) is set in grey italics, so the functions the app names stand out.
+
+A trace opens with every written call shown and each chain folded into one line. **Expand all**, under the timeline, puts each call of a chain on its own line; **Collapse** folds them again.
+
+**Scrubbing.** The strip above the tree is the whole trace in time. Move over it and the tree follows to what was running at that moment. Drag across it to select a stretch of time: the calls made in it are picked (the first 30) and the rest fade. A click on the strip clears the selection.
+
+**Asking an agent.** The box under the tree is about the trace, or about the calls you picked: click one, Cmd-click (Ctrl-click) to add or remove another, Shift-click to pick every call shown from the last one clicked to this one. Hold Cmd (Ctrl) and drag a box, as on a canvas, to pick every row it touches; a new box starts over, and with Shift held it adds. A click on empty space lets go of what is picked. Type a question and press Enter (or press the copy shortcut with no text selected): the page copies a message to paste into your agent. It holds the question, what was recorded for those calls or that trace, the directory to work in, and the `pinpoint show` and `pinpoint call` commands that read the rest. "Show the message" displays it first.
+
+**Worktrees.** One viewer shows every git worktree of the repository that has a trace file, each at its own address: `http://localhost:4747/<worktree directory>/?trace=3&call=7` (several calls as `call=2,6,7`). The menu at the top switches between them. Running `pinpoint view` in another directory while a viewer is up adds that directory's traces to it and exits, so there is one address to keep open. The viewer stops when the first command is stopped.
+
+The server listens on this machine only (port 4747, or the next free one) and answers only its own page: requests that name another host or come from another site's page are refused, since traces hold whatever the app handled.
+
+The page also opens a `.jsonl` file dropped onto it. To work on the page itself, run `pinpoint view --no-open` and `pnpm dev` beside it, and open `http://localhost:5173/<worktree>/`.
 
 ## Node.js versions
 
@@ -181,9 +218,9 @@ As tested on macOS arm64:
 
 The trace file has one JSON object per line (`TraceRecord` in `packages/pinpoint/src/types.ts`): the app, the incoming request and its status when there is one, and the call tree. `<file>.meta.json` holds recorder statistics and the table of instrumented functions. The file grows until `pinpoint clear`: an app with frequent timers adds a trace per tick, which came to about 5 MB a minute on one project. `pinpoint list` ends with the number of traces and the file's size, with a reminder to clear from 32 MB up, and every reading command repeats that reminder from 256 MB. The CLI reads the file a trace at a time, so a large file is slow to search but never too large to open. Trace numbers are positions in the file, so `pinpoint clear --keep <n>` renumbers what it keeps.
 
-Not every call is written. A call is kept when it, or a call under it, made an outgoing request, threw, took at least 5 ms, or was still running. The rest are counted on their nearest kept ancestor and grouped by function, with the first and last call of each group as samples. A request that makes 22,000 quick calls to one function is written as one `×22000` line.
+Not every call is written. A call is kept when it, or a call under it, made an outgoing request, threw, took at least 5 ms, or was still running. The rest are counted on their nearest kept ancestor and grouped by function, with the first and last call of each group as samples. What those calls called in turn is a count per function, for the five called most. A request that makes 22,000 quick calls to one function is written as one `×22000` line.
 
-Each kept call stores a short preview of its arguments and result for the tree, and a fuller one (nested objects, class instances, Map and Set contents, strings up to 4,000 characters, 20,000 characters in all) for `pinpoint call`. An object that was already shown in an earlier trace (a connection pool, a config, a client) is stored closed and marked `[long-lived]`, since its contents are the same every time; a trace recorded under `pinpoint detail full` stores it open. Outgoing requests made with `fetch` or undici store up to 64 KB of the request and of the response body, decompressed; a JSON-RPC method is shown on the request's line.
+Each kept call stores a short preview of its arguments and result for the tree, and a fuller one (nested objects, class instances, Map and Set contents, strings up to 4,000 characters, 20,000 characters in all) for `pinpoint call`. Of a class instance, the fuller preview shows the fields that carry data: those named as private (`_events`), holding a function or never set are counted (`…+12`), and an instance held inside another is opened less far, so a database client is a few lines, not a page. An object that was already shown in an earlier trace (a connection pool, a config, a client) is stored closed and marked `[long-lived]`, since its contents are the same every time; a trace recorded under `pinpoint detail full` stores it open. Outgoing requests made with `fetch` or undici store up to 64 KB of the request and of the response body, decompressed; a JSON-RPC method is shown on the request's line.
 
 Traces hold whatever the app handled, secrets included. Keep the file out of version control.
 
@@ -220,7 +257,7 @@ Environment variables read by the recorder. They win over `pinpoint.json`.
 ## Layout
 
 - `packages/pinpoint`: the recorder and CLI. `transform.ts` plans and applies the rewrite of a module, `cache.ts` keeps those plans between runs, `runtime.ts` records calls into typed-array columns and writes traces, `preview.ts` describes values, `edges.ts` captures HTTP through `diagnostics_channel`, `config.ts` and `project.ts` read the settings and `pinpoint.json`, `control.ts` passes `pinpoint detail` rules to a running recorder, `register.ts` wires them into Node's load hook, `view/` holds the reading commands and renders their text for `cli.ts`; everything in it except `file.ts` also runs in a browser.
-- `apps/viewer`: a Vite + React page that loads a `.jsonl` file and shows a collapsible tree.
+- `apps/viewer`: the Vite + React page behind `pinpoint view`. Its build goes into `packages/pinpoint/dist/viewer`, which `serve.ts` serves along with the trace files; `view/ask.ts` writes the message it copies for an agent.
 - `apps/site`: the landing page, a small Vite app with no framework, one dependency (a syntax highlighter) and no external requests (`pnpm site`). Its example is written by hand in the notation `pinpoint show` prints.
 
 There are no automated tests yet.

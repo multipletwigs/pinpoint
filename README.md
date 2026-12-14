@@ -31,8 +31,20 @@ No app files change. Each request becomes one trace, and so does each timer tick
 | `pinpoint top [<trace>]` | Where the calls went. |
 | `pinpoint diff <trace> <trace>` | What differs between two runs. |
 | `pinpoint clear` | Delete the recorded traces. |
+| `pinpoint pause <app>` | Stop writing one app's traces for now; `pinpoint resume` starts again. |
+| `pinpoint view` | The same traces as a page in the browser, for you: pick a call, type a question, paste it into your agent. |
 
 `<trace>` is a number from `pinpoint list`, part of a URL, or `last`. `pinpoint --help` explains the rest; an agent needs nothing else.
+
+## Tell your agent
+
+An agent that does not know the project is recorded reads the code and guesses. Put a few lines in its instructions:
+
+```sh
+pinpoint prompt >> AGENTS.md
+```
+
+They tell it to look at the trace before reasoning from the code, how to record a run of its own, and to run `pinpoint --help` once. `CLAUDE.md` or a system prompt works the same way.
 
 ## Where it runs
 

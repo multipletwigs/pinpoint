@@ -1,17 +1,45 @@
-/** What `pinpoint --help` prints. Written for an agent: it is the only instruction it needs. */
-export const USAGE = `pinpoint: record what a Node.js process did, call by call, and read it back
+/** The top of `pinpoint --help`: what to do first, then the commands. */
+const HEAD = `pinpoint: what a Node.js process did, call by call, recorded and read back
 
+Start here. A trace is everything one request, timer tick or job did: each call with its
+arguments, result, error and timing, and each outgoing HTTP request with its bodies.
+Look in the trace before reasoning from the code: what ran, with which values, is recorded.
+
+  You were given a trace and calls ("call #27 of trace 24"):
+    pinpoint call 24 27            what went in and out of that call, in full
+    pinpoint show 24 --under 27    what it called
+    pinpoint show 24               the whole trace
+
+  You want to see what something does, or why it fails. Record it yourself: other traces in
+  the file come from other runs and other code.
+    pinpoint clear              then send the request, or wait for the tick or job
+    pinpoint list               your run is all that is listed
+    pinpoint show <trace>       its call tree; every call has a handle, #n
+    pinpoint call <trace> <n>   one call in full; "pinpoint find <text>" follows a value
+    pinpoint detail full ...    when the calls you need are only counted (×N): ask, run it again
+    pinpoint clear --keep <n>   when you are done, and whenever "pinpoint list" shows the file is
+                                large: a running app adds megabytes a minute
+
+  Nothing listed after your request? The app is not being recorded: it has to be started with
+  "pinpoint run <command>" (or a dev script that does that). A trace appearing in
+  "pinpoint list" after your request confirms it is.
+
+Commands. "pinpoint <command> --help" prints only that command's part of this page.
   pinpoint run <command> [args...]    Record: run a command with the recorder loaded.
-                                    Example: pinpoint run pnpm dev
+                                      Example: pinpoint run pnpm dev
   pinpoint list                       What happened: one numbered line per trace.
   pinpoint show [<trace>]             What a trace did: its call tree.
   pinpoint call [<trace>] <n>         What went in and out of call #n, in full.
   pinpoint find <text> [<trace>]      Where a value appears: an address, an id, any text.
   pinpoint top [<trace>]              Where the calls went: totals per function or directory.
   pinpoint diff <trace> <trace>       What differs between two traces: a failing run and a
-                                    passing one, or before and after a change.
+                                      passing one, or before and after a change.
   pinpoint detail full                Write every call of the next trace, counted ones included.
   pinpoint clear                      Start clean: delete the recorded traces.
+  pinpoint pause <app>...             Stop writing the traces of apps you are not looking at.
+  pinpoint prompt                     For a person: lines for AGENTS.md or CLAUDE.md that tell
+                                      an agent this project is recorded.
+  pinpoint view [<trace>]             For a person: the traces as a page in the browser.
 
 <trace> is a number from "pinpoint list", part of a request URL (or, for work no request
 started, of its function name), or "last" (the default).
@@ -20,37 +48,34 @@ A trace is one of:
     GET /orders → 200         every call made while handling one incoming request
     [background] syncPrices   work no request started: a timer or cron tick, a queue job;
                               named after the first named function it called
-    [startup]                 everything that ran while the process started
+    [startup]                 everything that ran while the process started`;
 
-To investigate something, record it yourself. Traces already in the file come from other
-runs and other code, so do not read those.
-    pinpoint clear              then send the request, or wait for the tick or job
-    pinpoint list               your run is all that is listed
-    pinpoint show <trace>       then "pinpoint call" and "pinpoint find" to follow values
-    pinpoint detail full ...    when the calls you need are counted (×N): ask, then run it again
-    pinpoint clear --keep <n>   when you are done, and whenever "pinpoint list" shows the file is
-                              large: a running app adds megabytes a minute
-Look in the trace before reasoning from the code: what ran, with which values, is recorded.
-A trace appearing in "pinpoint list" after your request confirms the app is being recorded.
-If none does, the app was not started with "pinpoint run" or a dev script that loads the recorder.
-
-pinpoint list [--last <n>] [--since <time>] [--app <name>]
+/** Each command's options, by command. Also what `pinpoint <command> --help` prints. */
+const SECTIONS: Record<string, string> = {
+  run: `pinpoint run <command> [args...]
+    Runs the command with the recorder loaded into every Node.js process it starts, and writes
+    their traces to the trace file. Nothing in the app changes. "pinpoint run -- <command>"
+    is for a command that starts with a dash.
+    Example: pinpoint run pnpm dev`,
+  list: `pinpoint list [--last <n>] [--since <time>] [--app <name>]
     Each line: the trace's number, the local time it started, the app, what it is, and its
     calls. "8/31 calls" means 31 calls ran and 8 are written out; the rest are counted. The
     last line is the number of traces and the size of the file.
     --last   only the newest n
     --since  only traces started since then: 5m, 30s or 2h ago, 14:05 (local time today), or
-             a full date and time
-
-pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--width <chars>] [--all] [--app <name>]
+             a full date and time`,
+  show: `pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--width <chars>] [--all] [--app <name>]
     Each call has a handle, #n. Reading the output:
       #2–#9 a › b › c    a chain of calls that each only called the next
+      a › #4 b("x") › c  a call in a chain that was given something readable, with its handle
       :88                line 88 of the file named on the line above
       12ms               the call's whole duration; left out under 1 ms
       (…)                arguments with nothing readable in them
       ✗                  the call threw        ⇢  an outgoing HTTP request (req/res below it)
       ✗ from #4          the call threw what call #4 threw first, somewhere under it
       name ×N            N quick calls that were counted, with a first and last sample
+      (+64 inside those: leaf ×40, …)
+                         what those quick calls called: the functions called most, as counts
       #3–#42 a › b ×20   a loop: 20 calls to a in a row, each of which only called b
       [did not finish]   a generator dropped part-way: a failure or interruption passed through it
       [resumed after N]  a generator carrying on from an earlier trace, N ms after it was suspended
@@ -62,18 +87,15 @@ pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--width <chars>]
     --fn     only calls to these functions (names, or file:line), separated by commas
     --io     only the outgoing HTTP requests, each under the call that made it
     --width  cut each line to this many characters; "pinpoint call <n>" has the whole value
-    --all    every call on its own line, with start offsets and exact times
-
-pinpoint call [<trace>] <n> [--only args|result|io] [--max <chars>] [--app <name>]
+    --all    every call on its own line, with start offsets and exact times`,
+  call: `pinpoint call [<trace>] <n> [--only args|result|io] [--max <chars>] [--app <name>]
     The arguments and the returned or thrown value of call #n with nested objects opened up,
     and the request and response body of each outgoing call it made. Values longer than
-    --max (default 4000) are cut and say how long they are.
-
-pinpoint find <text> [<trace>] [--app <name>]
+    --max (default 4000) are cut and say how long they are.`,
+  find: `pinpoint find <text> [<trace>] [--app <name>]
     Searches arguments, results, outgoing URLs and bodies, and function names. Without <trace>
-    it searches every trace. Each hit names the trace and the call, ready for "pinpoint call".
-
-pinpoint top [<trace>] [--under <n>] [--dirs] [--callers <name>] [--without <name>,...]
+    it searches every trace. Each hit names the trace and the call, ready for "pinpoint call".`,
+  top: `pinpoint top [<trace>] [--under <n>] [--dirs] [--callers <name>] [--without <name>,...]
            [--limit <n>] [--app <name>]
     One row per function: how often it ran and how many calls each run set off beneath it
     ("under each"). Sorted by how often it ran.
@@ -84,10 +106,9 @@ pinpoint top [<trace>] [--under <n>] [--dirs] [--callers <name>] [--without <nam
                  calls that set off. For a directory: the calls into it from outside.
     --without    leave out functions or directories you have already ruled out, with everything
                  they call; separate several with commas
-    Calls inside counted (×N) calls have no name, so for complete numbers record the request
-    again after "pinpoint detail full".
-
-pinpoint diff <trace> <trace> [--values] [--limit <n>] [--app <name>]
+    Of the calls inside counted (×N) calls only the functions called most are named, so for
+    complete numbers record the request again after "pinpoint detail full".`,
+  diff: `pinpoint diff <trace> <trace> [--values] [--limit <n>] [--app <name>]
     The first trace is A, the second B. Differences are listed earliest first, since what
     comes later is usually a consequence of the first one:
       ~ name args  A#4 (…) | B#4 (…)        (with --values) called with different arguments
@@ -101,9 +122,8 @@ pinpoint diff <trace> <trace> [--values] [--limit <n>] [--app <name>]
       ⏱ name  A#3 4ms | B#3 31ms            at least twice as slow, and by 5 ms or more
     A#n and B#n are handles in each trace, for "pinpoint call <trace> <n>".
     --values  also report calls whose arguments or returned value differ. Off by default,
-              since ids and times differ in every run.
-
-pinpoint detail full [--fn <name>] [--url <part>] [--app <name>] [--count <n>]
+              since ids and times differ in every run.`,
+  detail: `pinpoint detail full [--fn <name>] [--url <part>] [--app <name>] [--count <n>]
     Asks the running recorder to write every call (or every call under --fn) of the next
     matching trace, counted ones included. No restart: send the request again, or wait for the
     next tick or job. Always say which trace you mean, or the next trace from any process
@@ -115,21 +135,57 @@ pinpoint detail full [--fn <name>] [--url <part>] [--app <name>] [--count <n>]
     --count  apply to this many traces (default 1)
     "pinpoint detail" lists the rules still waiting; a rule that stays there has matched nothing.
     "pinpoint detail --min-ms <n>" changes how slow a call must be to be written (default 5).
-    "pinpoint detail off" removes the rules.
-
-pinpoint clear [--keep <n>]
+    "pinpoint detail off" removes the rules.`,
+  clear: `pinpoint clear [--keep <n>]
     Deletes every trace, or all but the newest n. Safe while the recorder is running. Clear
     before reproducing a problem so the list holds only that run. Trace numbers are positions
-    in the file, so clearing renumbers what is kept: note what you need from a trace first.
+    in the file, so clearing renumbers what is kept: note what you need from a trace first.`,
+  pause: `pinpoint pause [<app>...]    pinpoint resume [<app>...]
+    "pause worker" stops the writing of that app's traces, so a timer that ticks every second
+    does not fill the list while you look at the api. The app keeps running and nothing
+    restarts; "resume worker" writes them again, and "resume" alone resumes every app.
+    "pinpoint pause" alone lists what is paused. An app is the name in the third column of
+    "pinpoint list".`,
+  prompt: `pinpoint prompt
+    Prints a few lines to paste into AGENTS.md, CLAUDE.md or a system prompt. An agent that
+    is not told a project is recorded reads the code and guesses; these lines tell it to look
+    at the trace first, and how.`,
+  view: `pinpoint view [<trace>] [--port <n>] [--no-open]
+    Serves a page on this machine that lists the traces, new ones as they are written, and
+    shows each as a tree. It is for a person to look through; it runs until stopped, so an
+    agent reads with the commands above. Picking a trace or a call there and typing a question
+    copies a message for an agent: the question, what was recorded, and the "pinpoint show"
+    and "pinpoint call" commands that read the rest.
+    Each git worktree with a trace file has its own address, http://localhost:4747/<worktree>/.
+    Run in another directory while a viewer is up, it adds that directory's traces to it.`,
+};
 
-Setup: a pinpoint.json in this directory or one above it (paths relative to that file):
+const SETUP = `Setup: a pinpoint.json in this directory or one above it (paths relative to that file):
     { "out": ".pinpoint/traces.jsonl", "apps": { "api": ["apps/api", "packages"], "proxy": "apps/proxy" } }
   "out" is the trace file. With "apps", only processes started in the package that holds an
   app's first directory are recorded, under that name, and code in all of its directories is
-  recorded. Two apps in one
-  directory are told apart by the package script that starts each:
+  recorded. Two apps in one directory are told apart by the package script that starts each:
     "worker": { "dirs": ["apps/api", "packages"], "script": "dev:worker" }
   For one app: { "root": "src" }.
-  Every reading command takes --file <file> to read another trace file.
+  Every reading command takes --file <file> to read another trace file.`;
 
+/** What `pinpoint --help` prints. Written for an agent: it is the only instruction it needs. */
+export const USAGE = `${[HEAD, ...Object.values(SECTIONS), SETUP].join("\n\n")}\n`;
+
+/** One command's part of the help, or undefined for a name that is not a command. */
+export const usageOf = (command: string): string | undefined => SECTIONS[command === "resume" ? "pause" : command];
+
+/**
+ * What `pinpoint prompt` prints: lines for a project's agent instructions. Without them an agent
+ * does not know traces exist, and reads the code where it could have read what ran.
+ */
+export const PROMPT = `## Pinpoint: what the code did when it ran
+
+This project is recorded by Pinpoint. Each request, timer tick and job is a trace: every call it made with its arguments, result, error and timing, and every outgoing HTTP request. The command is \`pinpoint\` (\`npx usepinpoint\` where it is not installed).
+
+- Before working out from the code what a request or job does, or why it fails, look at its trace. What ran, in what order and with which values, is recorded.
+- To investigate something, record it yourself: \`pinpoint clear\`, reproduce it, then \`pinpoint list\`, \`pinpoint show <trace>\` and \`pinpoint call <trace> <n>\`.
+- When a message names a trace and calls ("call #27 of trace 24"), open them: \`pinpoint call 24 27\`.
+- Run \`pinpoint --help\` once before the first use: it explains the output and every command.
+- Traces appear only while the app runs under the recorder (\`pinpoint run <dev command>\`). If \`pinpoint list\` shows nothing after a request, say so; do not go on without it.
 `;

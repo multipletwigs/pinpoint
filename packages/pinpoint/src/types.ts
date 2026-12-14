@@ -69,6 +69,14 @@ export interface TraceNode {
   hidden?: Hidden[];
   /** Every call under this one that was not kept (the groups in `hidden` plus the calls inside them). */
   hiddenCalls?: number;
+  /** The functions called most inside the groups in `hidden`, most calls first. At most five; `hiddenCalls` counts the rest too. */
+  hiddenInside?: Inside[];
+}
+
+/** Calls to one function made somewhere inside a kept call's quick calls: a count, with no values. */
+export interface Inside {
+  fn: Site;
+  calls: number;
 }
 
 /** Calls to one function from the same parent that were quick and led to no I/O or error. */

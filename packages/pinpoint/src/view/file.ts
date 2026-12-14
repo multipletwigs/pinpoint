@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import type { TraceRecord } from "../types.ts";
 import type { TraceFile, TraceHeader } from "./tracefile.ts";
 
@@ -7,19 +7,28 @@ const CHUNK = 4 * 1024 * 1024;
 const HEAD = 16 * 1024;
 const TREE = ',"tree":{';
 
-/** Opens a trace file. Throws if it cannot be read. The file stays open until the process exits. */
-export function openTraces(file: string): TraceFile {
+/** A trace file on disk, which can be read again as the recorder appends to it. */
+export interface OpenTraceFile extends TraceFile {
+  /**
+   * Reads the traces appended since the file was opened or last grown. False when the file at
+   * that path is no longer this one (it was cleared or replaced): close it and open the path again.
+   */
+  grow(): boolean;
+  close(): void;
+}
+
+/** Opens a trace file. Throws if it cannot be read. The file stays open until it is closed or the process exits. */
+export function openTraces(file: string): OpenTraceFile {
   const fd = openSync(file, "r");
-  let bytes: number;
+  let bytes = 0;
+  let lineStart = 0;
   const starts: number[] = [];
   const ends: number[] = [];
-  try {
-    // Lines appended after this point are left for the next command.
-    bytes = fstatSync(fd).size;
-    const chunk = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(bytes, 1)));
-    let lineStart = 0;
-    for (let at = 0; at < bytes; ) {
-      const got = readSync(fd, chunk, 0, Math.min(chunk.length, bytes - at), at);
+  /** Finds the lines that end between `bytes` and `size`. Lines appended after that are left for the next read. */
+  const scan = (size: number): void => {
+    const chunk = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(size - bytes, 1)));
+    for (let at = bytes; at < size; ) {
+      const got = readSync(fd, chunk, 0, Math.min(chunk.length, size - at), at);
       if (got <= 0) break;
       for (let i = chunk.indexOf(10); i !== -1 && i < got; i = chunk.indexOf(10, i + 1)) {
         if (at + i > lineStart) {
@@ -31,6 +40,13 @@ export function openTraces(file: string): TraceFile {
       at += got;
     }
     // A last line with no newline is one the recorder is still writing.
+    bytes = size;
+  };
+  let inode: number;
+  try {
+    const stat = fstatSync(fd);
+    inode = stat.ino;
+    scan(stat.size);
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -54,8 +70,25 @@ export function openTraces(file: string): TraceFile {
     return last.record;
   };
   return {
-    count: starts.length,
-    bytes,
+    get count() {
+      return starts.length;
+    },
+    get bytes() {
+      return bytes;
+    },
+    grow() {
+      let now;
+      try {
+        now = statSync(file);
+      } catch {
+        return false;
+      }
+      // "pinpoint clear --keep" renames a new file over this one; a shorter file was cut.
+      if (now.ino !== inode || now.size < bytes) return false;
+      if (now.size > bytes) scan(now.size);
+      return true;
+    },
+    close: () => closeSync(fd),
     offset: (i) => (i < starts.length ? starts[i]! : bytes),
     raw,
     record,

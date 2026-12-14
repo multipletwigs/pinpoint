@@ -23,24 +23,43 @@ export interface DetailRule {
 /** The control file sits next to the trace file, so the CLI and a running recorder agree on where it is. */
 export const controlPath = (out: string): string => `${out}.control.json`;
 
-export function readRules(out: string): DetailRule[] {
+/** What the CLI and the viewer ask of running recorders. */
+export interface Control {
+  rules: DetailRule[];
+  /** Apps whose traces are not written for now (`pinpoint pause`). */
+  paused: string[];
+}
+
+export function readControl(out: string): Control {
   try {
-    const stored = JSON.parse(readFileSync(controlPath(out), "utf8")) as { rules?: DetailRule[] };
-    return Array.isArray(stored.rules) ? stored.rules : [];
+    const stored = JSON.parse(readFileSync(controlPath(out), "utf8")) as Partial<Control>;
+    return { rules: Array.isArray(stored.rules) ? stored.rules : [], paused: Array.isArray(stored.paused) ? stored.paused.filter((app) => typeof app === "string") : [] };
   } catch {
-    return [];
+    return { rules: [], paused: [] };
   }
 }
 
-export function writeRules(out: string, rules: DetailRule[]): void {
+export function writeControl(out: string, control: Control): void {
   const file = controlPath(out);
-  if (!rules.length) {
+  if (!control.rules.length && !control.paused.length) {
     rmSync(file, { force: true });
     return;
   }
   const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ rules }, null, 1)}\n`);
+  writeFileSync(temp, `${JSON.stringify({ rules: control.rules, ...(control.paused.length ? { paused: control.paused } : {}) }, null, 1)}\n`);
   renameSync(temp, file);
+}
+
+export const readRules = (out: string): DetailRule[] => readControl(out).rules;
+export const writeRules = (out: string, rules: DetailRule[]): void => writeControl(out, { ...readControl(out), rules });
+
+/** Stops (or starts again) the writing of one app's traces. Returns the apps now paused. A running recorder sees it at its next trace. */
+export function setPaused(out: string, app: string, paused: boolean): string[] {
+  const control = readControl(out);
+  control.paused = control.paused.filter((name) => name !== app);
+  if (paused) control.paused.push(app);
+  writeControl(out, control);
+  return control.paused;
 }
 
 export const describeRule = (rule: DetailRule): string =>
@@ -56,25 +75,29 @@ export const describeRule = (rule: DetailRule): string =>
     .join(", ");
 
 /**
- * For the recorder: returns the first rule that matches a trace about to be written and counts
- * it as used. The file is only read when it has changed, so a trace with no rules costs one stat.
+ * For the recorder, asked once per trace about to be written: `"paused"` when this app's traces
+ * are not being written, else the first rule that matches, which is counted as used. The file
+ * is only read when it has changed, so a trace with nothing asked of it costs one stat.
  */
-export function createRuleSource(out: string, app?: string): (inbound: Inbound | undefined, calls: (fn: string) => boolean) => DetailRule | undefined {
-  let rules: DetailRule[] = [];
+export function createRuleSource(out: string, app?: string): (inbound: Inbound | undefined, calls: (fn: string) => boolean) => DetailRule | "paused" | undefined {
+  let control: Control = { rules: [], paused: [] };
   let seen = -1;
   return (inbound, calls) => {
     const mtime = statSync(controlPath(out), { throwIfNoEntry: false })?.mtimeMs ?? 0;
     if (mtime !== seen) {
       seen = mtime;
-      rules = mtime ? readRules(out) : [];
+      control = mtime ? readControl(out) : { rules: [], paused: [] };
     }
-    const rule = rules.find(
+    // A paused app uses no rule up: the rule waits for a trace that is written.
+    if (app !== undefined && control.paused.includes(app)) return "paused";
+    const rule = control.rules.find(
       (r) => r.remaining > 0 && (r.app === undefined || r.app === app) && (r.url === undefined || inbound?.url.includes(r.url)) && (r.fn === undefined || calls(r.fn)),
     );
     if (!rule) return undefined;
     rule.remaining--;
     try {
-      writeRules(out, rules.filter((r) => r.remaining > 0));
+      // Read again first: another process may have paused an app since.
+      writeControl(out, { paused: readControl(out).paused, rules: control.rules.filter((r) => r.remaining > 0) });
       seen = statSync(controlPath(out), { throwIfNoEntry: false })?.mtimeMs ?? 0;
     } catch {
       // A rule that cannot be counted down still applies to this trace.

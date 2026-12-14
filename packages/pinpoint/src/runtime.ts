@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Config } from "./config.ts";
 import type { DetailRule } from "./control.ts";
 import { preview, previewFull } from "./preview.ts";
-import { siteMatches, type Edge, type Hidden, type Inbound, type Site, type TraceNode, type TraceRecord, type TraceStats } from "./types.ts";
+import { siteMatches, type Edge, type Hidden, type Inbound, type Inside, type Site, type TraceNode, type TraceRecord, type TraceStats } from "./types.ts";
 
 /** What instrumented code calls. Installed as the global `__t`. */
 export interface TraceApi {
@@ -139,8 +139,8 @@ export function createRuntime(
   sites: readonly Site[],
   stats: TraceStats,
   emit: (line: string) => void,
-  /** Asked once per trace as it is written: a rule from `pinpoint detail` that applies to it, if any. */
-  ruleFor: (inbound: Inbound | undefined, calls: (fn: string) => boolean) => DetailRule | undefined = () => undefined,
+  /** Asked once per trace as it is written: a rule from `pinpoint detail` that applies to it, if any, or `"paused"` when this app's traces are not to be written (`pinpoint pause`). */
+  ruleFor: (inbound: Inbound | undefined, calls: (fn: string) => boolean) => DetailRule | "paused" | undefined = () => undefined,
   /**
    * Index in `sites` of the entry that stands for process startup. While startup lasts, calls
    * with no caller (module top-level code, mostly) are gathered under one root with this site,
@@ -908,6 +908,8 @@ export function createRuntime(
   // A run is consecutive hidden calls with the same parent and function. Eight entries per run:
   // parent, site, calls, ms, then args and value of its oldest and of its newest call.
   const RUN = 8;
+  /** How many functions are named for the calls inside a kept call's quick calls. */
+  const INSIDE_MAX = 5;
 
   /** Builds the node for a kept call and marks its parent as kept. Cold path, kept out of `scan`. */
   function keep(id: number, root: number, base: number, end: number, nodes: Map<number, TraceNode>): void {
@@ -1079,6 +1081,7 @@ export function createRuntime(
     // With nothing running, calls still open (suspended generators) end when the trace went quiet, not after the wait that followed.
     const end = pendingOf[root & mask] === 0 && info.quietAt !== undefined ? info.quietAt : now();
     const rule = ruleFor(info.inbound, (fn) => callsNamed(root, fn));
+    if (rule === "paused") return null;
     let keepMs = defaultKeepMs;
     openAll = rule !== undefined || config.detail === "full";
     if (rule) {
@@ -1101,11 +1104,28 @@ export function createRuntime(
     }
     // Runs, oldest first: attach those whose parent was kept, merging by function.
     const groups = new Map<TraceNode, Map<number, Hidden>>();
+    // Runs whose parent was itself hidden are counted by function on the nearest kept call above.
+    const inside = new Map<TraceNode, Map<number, Inside>>();
+    const above = new Map<number, TraceNode>();
     for (let i = runs.length - RUN; i >= 0; i -= RUN) {
       const node = nodes.get(runs[i] as number);
-      if (!node) continue;
       const site = runs[i + 1] as number;
       const count = runs[i + 2] as number;
+      if (!node) {
+        const parent = runs[i] as number;
+        let owner = above.get(parent);
+        if (!owner) {
+          let id = parent;
+          while (!(owner = nodes.get(id))) id = parentOf[id & mask]!;
+          above.set(parent, owner);
+        }
+        let bySite = inside.get(owner);
+        if (!bySite) inside.set(owner, (bySite = new Map()));
+        const tally = bySite.get(site);
+        if (tally) tally.calls += count;
+        else bySite.set(site, { fn: sites[site]!, calls: count });
+        continue;
+      }
       const total = runs[i + 3] as number;
       let bySite = groups.get(node);
       if (!bySite) groups.set(node, (bySite = new Map()));
@@ -1123,6 +1143,7 @@ export function createRuntime(
       }
     }
     for (const bySite of groups.values()) for (const group of bySite.values()) group.ms = ms(group.ms);
+    for (const [node, bySite] of inside) node.hiddenInside = [...bySite.values()].sort((a, b) => b.calls - a.calls).slice(0, INSIDE_MAX);
     let last = 0;
     let cut = 0;
     for (const node of nodes.values()) {

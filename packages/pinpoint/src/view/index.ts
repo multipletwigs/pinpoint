@@ -1,2 +1,2 @@
 export * from "./browser.ts";
-export { openTraces } from "./file.ts";
+export { openTraces, type OpenTraceFile } from "./file.ts";

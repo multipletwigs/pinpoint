@@ -2,11 +2,12 @@
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
-import { describeRule, readRules, writeRules, type DetailRule } from "./control.ts";
+import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
 import { findProject, type Project } from "./project.ts";
-import { USAGE } from "./usage.ts";
+import { viewTraces } from "./serve.ts";
+import { PROMPT, USAGE, usageOf } from "./usage.ts";
 import { clearHint, LARGE, parseArgs, wholeNumber } from "./view/commands.ts";
-import { openTraces, READ_COMMANDS, readCommand, size, UsageError, type TraceFile } from "./view/index.ts";
+import { openTraces, READ_COMMANDS, readCommand, selectTraces, size, UsageError, type TraceFile } from "./view/index.ts";
 
 const fail = (message: string): never => {
   console.error(`pinpoint: ${message}\nRun "pinpoint --help" for the commands.`);
@@ -135,18 +136,72 @@ function detail(argv: string[]): void {
   console.log(rules.length ? `Detail rules waiting for ${file}:\n${rules.map((r) => `  ${describeRule(r)}`).join("\n")}` : `No detail rules waiting for ${file}.`);
 }
 
+/** `pinpoint pause <app>...` stops the writing of those apps' traces; `pinpoint resume [<app>...]` starts it again. */
+function pause(argv: string[], paused: boolean): void {
+  const { flags, rest } = parseArgs(argv, ["file"]);
+  const file = path.resolve(flags.file ?? defaultFile());
+  const known = Object.keys(project()?.apps ?? {});
+  for (const app of rest) if (paused && known.length && !known.includes(app)) fail(`no app "${app}" in ${project()!.file} (it has ${known.join(", ")})`);
+  for (const app of rest) setPaused(file, app, paused);
+  // "pinpoint resume" alone starts every app again; "pinpoint pause" alone only lists.
+  if (!paused && !rest.length) writeControl(file, { ...readControl(file), paused: [] });
+  const now = readControl(file).paused;
+  const recording = known.filter((app) => !now.includes(app));
+  console.log(
+    (now.length ? `Paused, their traces are not written: ${now.join(", ")}.` : "No app is paused.") +
+      (recording.length ? `\nRecording: ${recording.join(", ")}.` : "") +
+      (now.length ? `\n"pinpoint resume" starts them again; no restart is needed either way.` : ""),
+  );
+}
+
+/** The port the viewer asks for first. */
+const VIEW_PORT = 4747;
+
+function view(argv: string[]): void {
+  const { flags, rest } = parseArgs(argv, ["file", "app", "port"], ["no-open"]);
+  if (rest.length > 1) fail(`unexpected argument ${rest[1]}`);
+  const port = wholeNumber("--port", flags.port, 1);
+  if (port !== undefined && port > 65535) fail("--port must be 65535 or less");
+  let trace: number | undefined;
+  if (rest[0] !== undefined) {
+    const file = load(flags.file, true);
+    const index = selectTraces(file, rest[0], flags.app).at(-1);
+    if (index === undefined) fail(file.count ? `no trace matches "${rest[0]}" (there are ${file.count}; see "pinpoint list")` : "no traces recorded yet");
+    trace = index! + 1;
+  } else if (flags.app !== undefined) fail("--app goes with a trace to open: pinpoint view <trace> --app <name>");
+  viewTraces({
+    file: path.resolve(flags.file ?? defaultFile()),
+    // An agent the page's commands are pasted to has neither this command's --file nor this shell's PINPOINT_OUT.
+    explicit: flags.file !== undefined || process.env.PINPOINT_OUT !== undefined,
+    port: port ?? VIEW_PORT,
+    fixed: port !== undefined,
+    open: flags["no-open"] === undefined,
+    trace,
+  }).catch((error: Error) => fail(error.message));
+}
+
 const [command, ...argv] = process.argv.slice(2);
 try {
-  if (command === undefined || command === "help" || command === "--help" || command === "-h") console.log(USAGE);
+  const wantsHelp = (arg: string | undefined): boolean => arg === "--help" || arg === "-h";
+  // "pinpoint help show" and "pinpoint show --help" print one command's part. Not for run: what follows it is the program's.
+  const topic = command === "help" ? argv[0] : command !== "run" && argv.some(wantsHelp) ? command : undefined;
+  if (topic !== undefined) console.log(usageOf(topic) ?? fail(`no command "${topic}"`));
+  else if (command === undefined || command === "help" || wantsHelp(command)) console.log(USAGE);
+  else if (command === "prompt") {
+    if (argv.length) fail(`unexpected argument ${argv[0]}`);
+    process.stdout.write(PROMPT);
+  }
   else if ((READ_COMMANDS as readonly string[]).includes(command)) console.log(readCommand(command as (typeof READ_COMMANDS)[number], argv, load));
   else if (command === "clear") clear(argv);
   else if (command === "detail") detail(argv);
+  else if (command === "view") view(argv);
+  else if (command === "pause" || command === "resume") pause(argv, command === "pause");
   else if (command === "run") {
     // `pinpoint run -- pnpm dev` also works, for a command that starts with a dash.
     const [program, ...args] = argv[0] === "--" ? argv.slice(1) : argv;
     if (!program) fail('run needs a command: "pinpoint run pnpm dev"');
     record(program!, args);
-  } else if (command === "view" || command === "spine") fail(`"${command}" was replaced by "pinpoint show"`);
+  } else if (command === "spine") fail(`"${command}" was replaced by "pinpoint show"`);
   else fail(`unknown command "${command}". To record a program: pinpoint run ${[command, ...argv].join(" ")}`);
 } catch (error) {
   if (!(error instanceof UsageError)) throw error;

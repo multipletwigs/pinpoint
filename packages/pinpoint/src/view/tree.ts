@@ -54,6 +54,37 @@ const compactArgs = (args: string): string => {
   const parts = splitArgs(inner(args));
   return parts.length && parts.every((part) => OPAQUE.test(part)) ? "…" : inner(args);
 };
+/** Characters of a call's arguments shown where it sits inside a chain. */
+const CHAIN_ARGS = 70;
+/**
+ * Which functions the calls inside a call's quick calls were to, most calls first, as the end of
+ * the line that counts them: `: readField ×300, toBase58 ×120, +387 more`. Empty for a trace
+ * recorded before these were kept.
+ */
+export function insideNames(n: TraceNode, inside: number, max = Infinity): string {
+  const named = (n.hiddenInside ?? []).slice(0, max);
+  if (!named.length) return "";
+  const rest = inside - named.reduce((sum, f) => sum + f.calls, 0);
+  return `: ${named.map((f) => `${f.fn.name} ×${f.calls}`).join(", ")}${rest > 0 ? `, +${rest} more` : ""}`;
+}
+
+/**
+ * For each call of a chain, the arguments to print beside its name: those that say something (a
+ * statement, an id, a URL), cut short. Nothing for a call given only functions and unopened
+ * objects, and nothing for one handed what the call before it was already shown with, so a value
+ * passed down a chain is printed once, where it entered.
+ */
+export function chainArgs(chain: TraceNode[]): string[] {
+  let above = "";
+  return chain.map((c) => {
+    const readable = splitArgs(inner(c.args)).filter((part) => !OPAQUE.test(part)).join(", ");
+    // Compared as printed: the same statement with one more field added on the way down is still the same thing to read.
+    const shown = readable.length > CHAIN_ARGS ? `${readable.slice(0, CHAIN_ARGS).replace(/…$/, "")}…` : readable;
+    if (!shown || shown === above) return "";
+    above = shown;
+    return shown;
+  });
+}
 const wholeMs = (n: number): string => (n >= 1 ? `${Math.round(n)}ms` : "");
 
 const label = (n: TraceNode): string => (where(n) ? `${n.fn.name} ${where(n)}` : n.fn.name);
@@ -133,15 +164,18 @@ function printCompact(n: TraceNode, indent: number, p: Printer): void {
     length++;
   }
   if (length > 1 && passesThrough(n)) {
-    const names: string[] = [];
+    const chain: TraceNode[] = [];
     let counted = 0;
     for (let c = n; ; c = c.children[0]!) {
-      names.push(c.fn.name);
+      chain.push(c);
       for (const h of c.hidden ?? []) counted += h.calls;
       if (c === last) break;
     }
     const range = p.handles ? `${handle(n)}–${handle(last)} ` : "";
     const took = wholeMs(n.dur);
+    // A call that was given something readable carries it, and its own handle to open it by.
+    const given = chainArgs(chain);
+    const names = chain.map((c, i) => (given[i] ? `${p.handles ? `${handle(c)} ` : ""}${c.fn.name}(${given[i]})` : c.fn.name));
     p.out.push(`${pad}${range}${names.join(" › ")}${took ? `  ${took}` : ""}${counted ? `  (+${counted} counted calls${p.handles ? `; --under ${p.handles.get(n)} --all` : ""})` : ""}`);
     printCompact(last.children[0]!, indent + 1, p);
     return;
@@ -181,7 +215,7 @@ function printCompact(n: TraceNode, indent: number, p: Printer): void {
       p.out.push(`${pad}  ${compactHidden(h, p)}`);
     }
     const inside = (n.hiddenCalls ?? direct) - direct;
-    if (inside > 0) p.out.push(`${pad}  (+${inside} inside those)`);
+    if (inside > 0) p.out.push(`${pad}  (+${inside} inside those${insideNames(n, inside, 3)})`);
   }
 }
 
@@ -213,7 +247,7 @@ function print(n: TraceNode, indent: number, p: Printer): void {
       p.out.push(`${pad}  ${hiddenLine(h)}`);
     }
     const inside = (n.hiddenCalls ?? direct) - direct;
-    if (inside > 0) p.out.push(`${pad}  (+${inside} quick calls inside those)`);
+    if (inside > 0) p.out.push(`${pad}  (+${inside} quick calls inside those${insideNames(n, inside)})`);
   }
 }
 

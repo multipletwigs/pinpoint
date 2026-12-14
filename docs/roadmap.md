@@ -12,7 +12,6 @@ What is planned after the Node.js version ships. Nothing here is started unless 
 - Database and Redis commands as recorded I/O (today only outgoing HTTP is).
 - Linking a request to the worker job and the other services that finish it.
 - The recorder's own frame removed from async stack traces.
-- The viewer shows request bodies and full values.
 
 ## Bundled servers (Next.js)
 

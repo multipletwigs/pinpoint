@@ -1,71 +1,163 @@
+/* The same paper, column, sheet and type as the landing page (apps/site/src/style.css). */
 :root {
-  --text: #1f2328;
-  --muted: #6e7781;
-  --bg: #ffffff;
-  --panel: #f6f8fa;
-  --border: #d0d7de;
-  --accent: #0969da;
-  --err: #cf222e;
-  --ok: #1a7f37;
-  --mark: #fff8c5;
-  font: 14px/1.5 system-ui, sans-serif;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #e6edf3;
-    --muted: #8b949e;
-    --bg: #0d1117;
-    --panel: #161b22;
-    --border: #30363d;
-    --accent: #58a6ff;
-    --err: #ff7b72;
-    --ok: #56d364;
-    --mark: #3a3000;
-  }
+  --bg: #f4f4f2; --sheet: #ffffff; --edge: rgb(0 0 0 / 0.08); --fg: #111111; --text: #666666; --item: #333333; --dim: #8a8a8a; --line: #e4e4e1; --box: #fafaf8; --chip: #efefec;
+  --accent: #0f8a5f; --pink: 225 20 130; --guide: rgb(0 0 0 / 0.6); --err: #c62d1f; --io: #0b63c4; --mark: #fdf3c4; --shadow: 0 30px 60px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04);
+  --wide: 76rem;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
-body { margin: 0; }
-.app { height: 100vh; display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
-h1 { font-size: 16px; margin: 0; }
-h2 { font-size: 15px; margin: 0; font-family: ui-monospace, monospace; }
-.pick { border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; cursor: pointer; background: var(--panel); }
+* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+p { margin: 0; }
+
+/* Dotted layout guides on the column's two edges, as on the landing page. */
+.guides { position: fixed; inset: 0; pointer-events: none; mask-image: linear-gradient(#000 45%, transparent); }
+.guides::before, .guides::after { content: ""; position: absolute; top: 0; bottom: 0; width: 1px; background: repeating-linear-gradient(var(--guide) 0 2px, transparent 2px 6px); }
+.guides::before { left: max(0.75rem, 50% - var(--wide) / 2); }
+.guides::after { right: max(0.75rem, 50% - var(--wide) / 2); }
+
+/* One centred column: the name and the file on a line, then the sheet, which takes the rest of the window. */
+.app { position: relative; height: 100vh; max-width: var(--wide); margin: 0 auto; padding: 1.6rem 1.5rem 2rem; display: flex; flex-direction: column; }
+header { flex: none; display: flex; align-items: center; gap: 0.9rem; min-height: 1.9rem; margin-bottom: 1rem; font: 0.85rem/1.9rem var(--mono); color: var(--text); }
+h1 { font: inherit; font-weight: 400; color: var(--fg); margin: 0; }
+header .name { color: var(--fg); font-weight: 400; }
+header .where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree { color: var(--fg); background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 0.15rem 0.4rem; max-width: 20rem; line-height: 1.4; }
+.filter { margin-left: auto; width: 15rem; padding: 0.2rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); font: 0.8rem/1.5 var(--sans); }
+.filter:focus { outline: 1px solid var(--dim); }
+.pick { flex: none; cursor: pointer; color: var(--text); }
+.pick:hover { color: var(--fg); }
+/* With no filter before it, the link to open a file is what goes to the right. */
+header > :not(.filter):not(.pick) + .pick { margin-left: auto; }
+.pick.err { color: var(--err); }
 .pick input { display: none; }
-.filter { margin-left: auto; width: 260px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
-.empty, .app > .err { padding: 16px; }
-main { flex: 1; display: grid; grid-template-columns: 300px 1fr; min-height: 0; }
-nav { border-right: 1px solid var(--border); overflow-y: auto; }
-.item { display: block; width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; cursor: pointer; font: inherit; }
-.item.on { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
+
+/* One switch per app: a filled dot while its traces are written, a hollow one while they are not. */
+.switches { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: -0.3rem 0 0.9rem; font: 0.8rem/1.6 var(--mono); color: var(--dim); }
+.switches > span { margin-right: 0.3rem; }
+.switch { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.05rem 0.55rem; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); color: var(--fg); }
+.switch i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); border: 1px solid var(--accent); }
+.switch:hover { border-color: var(--dim); }
+.switch.off { color: var(--dim); background: none; border-style: dashed; }
+.switch.off i { background: none; border-color: var(--dim); }
+.notice { flex: none; margin-bottom: 0.75rem; padding: 0.45rem 0.9rem; background: var(--sheet); border: 1px solid var(--edge); }
+.empty { background: var(--sheet); border: 1px solid var(--edge); box-shadow: var(--shadow); padding: 2rem 2.1rem; color: var(--item); }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: 17rem minmax(0, 1fr); background: var(--sheet); border: 1px solid var(--edge); box-shadow: var(--shadow); }
+nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 0.5rem; }
+.item { display: block; width: 100%; text-align: left; padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.8rem; line-height: 1.5; }
+.item:hover { color: var(--fg); }
+.item.on { background: var(--chip); }
 .item > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-section { padding: 12px 16px; overflow: auto; min-width: 0; }
-section > p { margin: 2px 0 12px; }
-.tree { font-family: ui-monospace, monospace; font-size: 12.5px; min-width: 900px; }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) 200px 80px; gap: 12px; align-items: center; padding: 1px 0; }
-.row:hover { background: var(--panel); }
+.item .name { font: 0.75rem/1.6 var(--mono); color: var(--fg); font-weight: 400; }
+.older { color: var(--text); text-align: center; }
+
+section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.head { padding: 1.3rem 1.6rem 0; }
+h2 { font: 0.85rem/1.6 var(--mono); font-weight: 400; color: var(--fg); margin: 0; }
+.head p { margin: 0.1rem 0 0.9rem; font-size: 0.8rem; }
+.scroll { flex: 1; overflow: auto; padding: 0 1.6rem 1rem; min-height: 5rem; display: flex; flex-direction: column; }
+.scroll > * { flex: none; }
+
+/* The whole trace on one strip, kept in view above the tree as it scrolls. */
+.timeline { position: sticky; top: 0; left: 0; z-index: 1; background: var(--sheet); padding-bottom: 0.6rem; }
+/* A ruler with the time on it, the calls under it, and a playhead across both. */
+.scrub { position: relative; cursor: ew-resize; touch-action: none; user-select: none; border-radius: 6px; }
+.scrub:focus-visible { outline: 1px solid var(--dim); outline-offset: 2px; }
+.ruler { position: relative; height: 1.25rem; font: 0.62rem/1.25rem var(--mono); color: var(--dim); }
+.ruler span { position: absolute; padding-left: 4px; white-space: nowrap; }
+.ruler .end { right: 0; padding: 0; color: var(--text); }
+.strip { position: relative; background: var(--box); border-radius: 6px; overflow: hidden; }
+/* A faint line down the strip at each tick of the ruler. */
+.strip b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.strip i { position: absolute; height: 4px; border-radius: 2px; background: #b9b9b3; }
+.strip i.io { background: var(--io); }
+.strip i.err { background: var(--err); }
+.strip .range { position: absolute; top: 0; bottom: 0; border-inline: 1px solid rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.scrub > * { pointer-events: none; }
+.playhead { position: absolute; top: 0.2rem; bottom: 0; width: 1px; background: rgb(var(--pink)); }
+.playhead em { position: absolute; top: -0.15rem; left: 5px; padding: 0 0.35rem; border-radius: 4px; background: rgb(var(--pink)); color: #fff; font: 0.62rem/1.05rem var(--mono); font-style: normal; white-space: nowrap; }
+.playhead.flip em { left: auto; right: 5px; }
+.axis { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-top: 0.3rem; font: 0.65rem/1.6 var(--mono); color: var(--dim); }
+.expand { font: inherit; color: var(--item); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.expand:hover { color: var(--fg); }
+.at-time { color: var(--text); }
+.rangenote { margin: 0 0 0.5rem; font-size: 0.8rem; }
+
+.tree { position: relative; font: 0.72rem/1.65 var(--mono); color: var(--item); min-width: 38rem; flex: 1 0 auto; }
+/* The box dragged out with Cmd held: the rows it touches are picked. */
+.tree.boxing { user-select: none; }
+.marquee { position: fixed; z-index: 5; border: 1px solid rgb(var(--pink) / 0.7); background: rgb(var(--pink) / 0.06); pointer-events: none; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 7rem 4.2rem; gap: 0.75rem; align-items: center; padding: 0 0.4rem; border: 1px solid transparent; border-radius: 3px; }
+.row.call { cursor: pointer; }
+.row.call:hover { background: var(--box); }
+/* Scrubbing: what was running at that moment carries a rule; a selected stretch of time fades what lies outside it. */
+.row.now { border-radius: 0; box-shadow: inset 2px 0 0 rgb(var(--pink)); }
+.row.out { opacity: 0.35; }
 .row.match { background: var(--mark); }
-.text { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; overflow: hidden; }
+/* The picked call carries the landing page's mark for the line that is running. */
+.row.picked, .row.picked:hover { border-color: rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.text { display: flex; gap: 0.5rem; align-items: baseline; white-space: nowrap; overflow: hidden; }
 .text > span { flex: none; }
 .text > .args, .text > .ret, .text > .err { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
-.edge .text { color: var(--accent); display: block; text-overflow: ellipsis; }
-.toggle { width: 16px; flex: none; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; font: inherit; display: inline-block; text-align: center; }
+.edge .text { color: var(--io); display: block; text-overflow: ellipsis; }
+.links { flex: 0 1 auto !important; overflow: hidden; text-overflow: ellipsis; }
+.links button.name:hover, .links button.name.on { text-decoration: underline; text-decoration-color: rgb(var(--pink)); text-underline-offset: 3px; }
+.toggle { width: 1rem; flex: none; color: var(--dim); display: inline-block; text-align: center; }
 .toggle:disabled { cursor: default; }
-.handle { color: var(--muted); min-width: 28px; }
-.name { font-weight: 600; }
-.hidden .name { font-weight: 400; }
-.where, .ms { color: var(--muted); }
+.handle { color: var(--dim); }
+.name { color: var(--fg); font-weight: 500; }
+.hidden .name { font-weight: 400; color: var(--item); }
+/* A callback passed to something built in (map→, then→) is quieter than a function the app names. */
+.name.builtin, .hidden .name.builtin { font-weight: 400; color: var(--dim); font-style: italic; }
+/* The quick calls under a call: one quiet line until opened. */
+.row.quick { grid-template-columns: minmax(0, 1fr); }
+.quickline { display: flex; align-items: baseline; gap: 0.35rem; min-width: 0; color: var(--dim); font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quickline:hover { color: var(--fg); }
+.where, .ms { color: var(--dim); }
 .ms { text-align: right; }
-.ret { color: var(--ok); }
+.ret, .ok { color: var(--accent); }
 .err { color: var(--err); }
-.tag { color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-size: 11px; }
-.bar { position: relative; height: 8px; background: var(--panel); border-radius: 2px; }
-.bar span { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--muted); }
-.bar span.io { background: var(--accent); }
+.tag { color: var(--text); background: var(--chip); border-radius: 5px; padding: 0 0.35rem; font-size: 0.65rem; }
+.bar { position: relative; height: 5px; background: var(--chip); border-radius: 3px; }
+.bar span { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--dim); }
+.bar span.io { background: var(--io); }
 .bar span.err { background: var(--err); }
-.row.call { cursor: pointer; }
-.row.picked { box-shadow: inset 3px 0 var(--accent); background: var(--panel); }
-.io { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; background: var(--panel); }
-.io pre { margin: 2px 0 8px; white-space: pre-wrap; word-break: break-word; font: 12.5px ui-monospace, monospace; }
+.bar i { position: absolute; top: -4px; bottom: -4px; width: 1px; background: rgb(var(--pink)); }
+
+.clear { color: var(--dim); padding: 0 0.25rem; line-height: 1; }
+.clear:hover { color: var(--fg); }
+/* The picked calls: one line naming them, which opens into their values in a box like the landing page's terminal. */
+.detail { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 34%; margin: 0 1.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
+.detailhead { flex: none; display: flex; align-items: baseline; gap: 0.4rem; width: 100%; padding: 0.3rem 0.6rem; text-align: left; font: 0.72rem/1.65 var(--mono); color: var(--item); }
+.detailhead .picks { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detailhead .where { flex: none; }
+.detailhead:hover .where { color: var(--fg); }
+.detail pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0.4rem 0.85rem 0.7rem; border-top: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; font: 0.72rem/1.65 var(--mono); color: var(--item); }
+
+.ask { flex: none; padding: 0.9rem 1.6rem 1.2rem; }
+.askline { display: flex; align-items: center; gap: 0.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.3rem 0.3rem 0.6rem; }
+.askline:focus-within { border-color: var(--dim); }
+.subject { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 0.75rem/1.6 var(--mono); color: var(--text); background: var(--chip); border-radius: 5px; padding: 0.05rem 0.4rem; }
+.subject b { color: var(--fg); font-weight: 500; }
+.askline input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); padding: 0.2rem 0; }
+.askline input::placeholder { color: var(--dim); }
+.primary { flex: none; border-radius: 5px; padding: 0.25rem 0.8rem; background: var(--fg); color: var(--sheet); min-width: 7.6rem; font-size: 0.85rem; }
+.primary:hover { background: var(--item); }
+.askhint { display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 0.4rem; font-size: 0.8rem; color: var(--dim); }
+.link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; flex: none; }
+.link:hover { color: var(--fg); }
+.message { margin: 0.6rem 0 0; max-height: 15rem; overflow: auto; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.7rem 0.85rem; white-space: pre-wrap; word-break: break-word; font: 0.69rem/1.65 var(--mono); color: var(--item); }
+button:focus-visible, select:focus-visible { outline: 1px solid var(--dim); outline-offset: 1px; }
+
+@media (max-width: 52rem) {
+  .app { padding: 1rem 0.75rem; }
+  main { grid-template-columns: 1fr; grid-template-rows: 9rem minmax(0, 1fr); }
+  nav { border-right: 0; border-bottom: 1px solid var(--line); }
+  .filter { display: none; }
+}

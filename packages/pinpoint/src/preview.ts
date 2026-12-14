@@ -31,6 +31,8 @@ interface Limits {
   seen?: Set<object>;
   /** The trace being written. An object first shown in an earlier trace is shown closed. */
   trace?: number;
+  /** How many class instances the value being described is inside. */
+  within?: number;
 }
 
 /**
@@ -72,11 +74,26 @@ const list = (v: object, length: number, depth: number, limits: Limits): string 
   return `[${items.join(", ")}${length > items.length ? `, …+${length - items.length}` : ""}]`;
 };
 
-const fields = (o: object, depth: number, limits: Limits): string => {
+/**
+ * Whether a field of a class instance says nothing about what happened: one named as private
+ * (`_events`, `_readableState`), one holding a function (a method or a listener), or one never set.
+ * A database client is mostly these.
+ */
+const plumbing = (o: object, key: string): boolean => {
+  if (key.startsWith("_")) return true;
+  const desc = Object.getOwnPropertyDescriptor(o, key);
+  return !!desc && "value" in desc && (desc.value === undefined || typeof desc.value === "function");
+};
+
+/** `instance`: the fields of a class instance, of which only those that carry data are shown; the rest are counted in `…+N`. */
+const fields = (o: object, depth: number, limits: Limits, instance = false): string => {
   const keys = Object.keys(o);
   const shown: string[] = [];
-  for (let i = 0; i < keys.length && i < limits.keys && limits.left > 0; i++) shown.push(`${keys[i]}:${item(o, keys[i]!, depth - 1, limits)}`);
-  return `{${shown.join(", ")}${keys.length > shown.length ? `, …+${keys.length - shown.length}` : ""}}`;
+  for (let i = 0; i < keys.length && shown.length < limits.keys && limits.left > 0; i++) {
+    if (instance && plumbing(o, keys[i]!)) continue;
+    shown.push(`${keys[i]}:${item(o, keys[i]!, depth - 1, limits)}`);
+  }
+  return `{${shown.join(", ")}${keys.length > shown.length ? `${shown.length ? ", " : ""}…+${keys.length - shown.length}` : ""}}`;
 };
 
 /** Entries of a Map or values of a Set, read with the built-in iterator so no app code runs. */
@@ -163,7 +180,14 @@ function describe(v: unknown, depth: number, limits: Limits): string {
   if (proto !== Object.prototype && proto !== null) {
     const ctor = types.isProxy(proto) ? undefined : Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
     const name = typeof ctor === "function" ? str(dataProp(ctor, "name"), "Object") : "Object";
-    return `${name}${limits.inside && depth > 0 ? fields(o, depth, limits) : "{…}"}`;
+    if (!limits.inside || depth === 0) return `${name}{…}`;
+    // The instance asked about is shown whole. One held inside it (a client's connection) shows its
+    // fields and one level into them; one inside that (the connection's socket) its plain fields only.
+    const within = limits.within ?? 0;
+    limits.within = within + 1;
+    const out = `${name}${fields(o, within === 0 ? depth : Math.min(depth, within === 1 ? 2 : 1), limits, true)}`;
+    limits.within = within;
+    return out;
   }
   if (depth === 0) return "{…}";
   return fields(o, depth, limits);

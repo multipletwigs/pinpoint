@@ -86,6 +86,12 @@ export function renderTop(record: TraceRecord, options: TopOptions = {}): string
       if (left(h.fn)) leftOut += h.calls;
       else add(h.fn, n.fn, h.calls, 0);
     }
+    // What the counted calls called is known by function, not by caller.
+    for (const f of n.hiddenInside ?? []) {
+      unnamed -= f.calls;
+      if (left(f.fn)) leftOut += f.calls;
+      else add(f.fn, undefined, f.calls, 0);
+    }
     for (const c of n.children) visit(c, n);
   })(start, undefined);
 

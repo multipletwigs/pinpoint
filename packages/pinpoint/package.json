@@ -35,9 +35,9 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "build": "mkdir -p dist && find dist -mindepth 1 -maxdepth 1 ! -name viewer -exec rm -rf {} + && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "prepack": "npm run build && cp ../../README.md README.md"
+    "prepack": "npm run build && pnpm --filter viewer build && cp ../../README.md README.md"
   },
   "dependencies": {
     "typescript": "^6.0.3"
