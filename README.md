@@ -4,15 +4,15 @@ Records what a Node.js process did, call by call: every function call with its a
 
 No app files change on disk. The recorder rewrites your modules as Node loads them.
 
-Status: early. The npm package is `pinpoint-cli` (the command it installs is `pinpoint`). MIT licensed.
+Status: early. The npm package is `usepinpoint` (the command it installs is `pinpoint`). MIT licensed.
 
 ## Use
 
 ```sh
-npm install --save-dev pinpoint-cli    # or: pnpm add -D pinpoint-cli
+npm install --save-dev usepinpoint    # or: pnpm add -D usepinpoint
 ```
 
-`pinpoint` below is the command the package installs: `npx pinpoint`, `pnpm pinpoint`, or plain `pinpoint` inside a package script. Working on Pinpoint itself: `pnpm install && pnpm build`, then `node packages/pinpoint/dist/cli.js`.
+`pinpoint` below is the command the package installs: `npx pinpoint`, `pnpm pinpoint`, or plain `pinpoint` inside a package script. To try it without installing, use the package's name: `npx usepinpoint run node server.js` (a bare `npx pinpoint` in a project without it fetches an unrelated package). Working on Pinpoint itself: `pnpm install && pnpm build`, then `node packages/pinpoint/dist/cli.js`.
 
 | Command | What it answers |
 | --- | --- |
@@ -89,10 +89,27 @@ A normal trace names only the calls it keeps; the rest are counted. `top` says w
 ### What becomes a trace
 
 - **A request:** every call made while handling one incoming HTTP request.
-- **Startup:** everything that runs with no caller while the process starts is gathered into one `[startup]` trace.
+- **Startup:** everything that runs with no caller while the process starts is gathered into one `[startup]` trace. Startup ends at the first request, after a second with no new top-level call, or five seconds after the recorder loaded, whichever comes first.
+- **Stopping:** traces still in flight are written when the process exits, including when Ctrl-C or a `kill` ends it and the app has no handler of its own for that signal.
 - **Background work:** each timer or cron tick, queue job or event handler that no request started. `pinpoint list` shows it as `[background]` with the name of the first named function it called, and `pinpoint show <part of that name>` opens it.
 
 A request's trace is written about 30 ms after its response has finished and its last call is done; other traces, about 30 ms after their last call. Traces still open when the process exits are written then, with unfinished calls marked `open`.
+
+### Generators and Effect
+
+A generator function is recorded as one call, from its first `next()` to its return. The time it spends suspended at a `yield` counts toward it, as an `await` does for an async function.
+
+Code written with [Effect](https://effect.website) is generators that Effect's fiber loop drives, with none of your functions on the stack between them. The recorder follows the fiber, so a trace nests the way the code reads: an `Effect.gen` or `Effect.fn` body, the generators it yields to, the callbacks Effect runs for it (`Effect.map`, `Effect.sync`) and the fibers it forks with `concurrency`. `Effect.fn("charge")(function* …)` is listed as `charge`, `const main = Effect.gen(function* …)` as `main`, and an unnamed `Effect.gen` block inside `checkout` as `checkout.gen`.
+
+Three notes appear on generator calls:
+
+- `[did not finish]`: a failure or an interruption passed through the generator, so it was never run to its end. Effect drops a generator this way when an effect it yielded fails.
+- `[still running]`: it was suspended when the trace was written. A trace whose only unfinished calls are suspended generators is written after a second with nothing running.
+- `[resumed after 5003ms]`: it carried on after its trace was written, or after startup ended or its request was answered. The rest of it is a new trace, which starts with the suspended generators it is inside. A loop that sleeps between rounds gives one trace per round this way, and a trace older than five seconds is cut the same way the next time nothing in it is running.
+
+Callbacks a fiber runs outside any generator (the stages of a stream, say) are gathered into one trace per burst of that fiber's work, under a `fiber` line. A handler that only wakes a fiber, such as the reply to a database query, leaves no trace of its own: the work it sets off is in the trace of the generator that was waiting.
+
+Tried with Effect 4.2; Effect 3 is not followed. Async generators are not recorded yet.
 
 ### Next.js and other bundled servers
 
@@ -190,7 +207,7 @@ Environment variables read by the recorder. They win over `pinpoint.json`.
 
 ## What it does not do
 
-- Generators, constructors and getters/setters are not recorded (calls made inside them are).
+- Async generators, constructors and getters/setters are not recorded (calls made inside them are).
 - The recorder never runs app code to describe a value: getters show as `<getter>`, proxies as `Proxy`.
 - Calls into `node_modules` are not recorded, so a database or Redis command shows only if your own code wraps it. Outgoing HTTP is the exception.
 - Requests made with Node's `http` module show method, URL and status, not bodies.
@@ -204,6 +221,6 @@ Environment variables read by the recorder. They win over `pinpoint.json`.
 
 - `packages/pinpoint`: the recorder and CLI. `transform.ts` plans and applies the rewrite of a module, `cache.ts` keeps those plans between runs, `runtime.ts` records calls into typed-array columns and writes traces, `preview.ts` describes values, `edges.ts` captures HTTP through `diagnostics_channel`, `config.ts` and `project.ts` read the settings and `pinpoint.json`, `control.ts` passes `pinpoint detail` rules to a running recorder, `register.ts` wires them into Node's load hook, `view/` holds the reading commands and renders their text for `cli.ts`; everything in it except `file.ts` also runs in a browser.
 - `apps/viewer`: a Vite + React page that loads a `.jsonl` file and shows a collapsible tree.
-- `apps/site`: the landing page, a small Vite app with no framework, no dependencies and no external requests (`pnpm site`). Its example is written by hand in the notation `pinpoint show` prints.
+- `apps/site`: the landing page, a small Vite app with no framework, one dependency (a syntax highlighter) and no external requests (`pnpm site`). Its example is written by hand in the notation `pinpoint show` prints.
 
 There are no automated tests yet.

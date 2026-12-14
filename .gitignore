@@ -5,3 +5,5 @@ dist/
 *.tsbuildinfo
 # Copied from the root README when the package is packed.
 packages/pinpoint/README.md
+.vercel
+.env*

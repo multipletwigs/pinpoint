@@ -56,6 +56,12 @@ export interface TraceNode {
   late?: true;
   /** The call had not finished when the trace was written. */
   open?: true;
+  /** A generator that was never run to its end: a failure or an interruption passed through it. */
+  dropped?: true;
+  /** A generator carrying on after the trace it started in was written. Its earlier part is in that trace. */
+  resumed?: true;
+  /** On a resumed generator: milliseconds it had been suspended before it carried on. */
+  waited?: number;
   edges?: Edge[];
   /** Calls written in full: those that lead to I/O or an error, are slow, or are still running. */
   children: TraceNode[];
@@ -112,7 +118,7 @@ export interface TraceStats {
   wrapped: number;
   /** Files rewritten from a cached plan, without parsing. */
   cacheHits: number;
-  /** Function kinds that are not instrumented (generator, constructor, accessor), by count. */
+  /** Function kinds that are not instrumented (async generator, constructor, accessor), by count. */
   skipped: Record<string, number>;
   /** Functions with no usable original position, or outside the root. */
   unmapped: number;

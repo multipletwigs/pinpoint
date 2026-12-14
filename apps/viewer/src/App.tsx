@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type DragEvent } from 'react'
-import type { Edge, Hidden, TraceNode, TraceRecord } from 'pinpoint-cli/types'
+import type { Edge, Hidden, TraceNode, TraceRecord } from 'usepinpoint/types'
 
 interface Loaded {
   name: string

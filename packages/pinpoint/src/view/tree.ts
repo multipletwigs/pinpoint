@@ -59,7 +59,7 @@ const wholeMs = (n: number): string => (n >= 1 ? `${Math.round(n)}ms` : "");
 const label = (n: TraceNode): string => (where(n) ? `${n.fn.name} ${where(n)}` : n.fn.name);
 const outcome = (n: TraceNode): string => (n.err !== undefined ? `✗ ${n.err}` : n.ret === undefined || n.ret === "undefined" ? "" : `→ ${n.ret}`);
 const timing = (n: TraceNode): string => `+${n.t}ms${n.dur >= 0.05 ? ` ${n.dur}ms` : ""}`;
-const notes = (n: TraceNode): string => `${n.late ? "  [after parent returned]" : ""}${n.open ? "  [still running]" : ""}`;
+const notes = (n: TraceNode): string => `${n.late ? "  [after parent returned]" : ""}${n.open ? "  [still running]" : ""}${n.dropped ? "  [did not finish]" : ""}${n.resumed ? (n.waited ? `  [resumed after ${n.waited}ms]` : "  [resumed]") : ""}`;
 
 const hiddenLine = (h: Hidden): string => {
   const sample = (x: { args: string; ret: string }): string => `(${inner(x.args)})${x.ret === "undefined" ? "" : ` → ${x.ret}`}`;
@@ -89,7 +89,7 @@ function place(fn: TraceNode["fn"], p: Printer): string {
 }
 
 /** A call that did nothing visible itself: one kept call under it, no I/O, no error. */
-const passesThrough = (n: TraceNode): boolean => n.children.length === 1 && !n.edges?.length && n.err === undefined && !n.open && !n.late;
+const passesThrough = (n: TraceNode): boolean => n.children.length === 1 && !n.edges?.length && n.err === undefined && !n.open && !n.late && !n.dropped && !n.waited;
 
 function compactHidden(h: Hidden, p: Printer): string {
   const sample = (x: { args: string; ret: string }): string => `(${compactArgs(x.args)})${x.ret === "undefined" || OPAQUE.test(x.ret) ? "" : ` → ${x.ret}`}`;
@@ -123,8 +123,10 @@ function printCompact(n: TraceNode, indent: number, p: Printer): void {
     return;
   }
   const tag = p.handles ? `${handle(n)} ` : "";
-  // An error that came up from a call under this one is printed once, on the call that threw it.
-  const thrower = n.err !== undefined && p.handles ? n.children.findLast((c) => c.err === n.err) : undefined;
+  // An error that came up from a call under this one is printed once, on the call that threw it
+  // first; every caller it passed through points straight at that call.
+  let thrower = n.err !== undefined && p.handles ? n.children.findLast((c) => c.err === n.err) : undefined;
+  for (let deeper = thrower; deeper; deeper = deeper.children.findLast((c) => c.err === n.err)) thrower = deeper;
   const result = thrower ? ` ✗ from ${handle(thrower)}` : n.err !== undefined ? ` ✗ ${n.err}` : n.ret === undefined || n.ret === "undefined" || OPAQUE.test(n.ret) ? "" : ` → ${n.ret}`;
   const took = wholeMs(n.dur);
   p.out.push(`${pad}${tag}${place(n.fn, p)}(${compactArgs(n.args)})${result}${took ? `  ${took}` : ""}${notes(n)}`);
@@ -220,7 +222,9 @@ export function renderCall(record: TraceRecord, handle: number, options: CallOpt
   const out = [`#${handle} ${label(n)}  ${n.dur}ms${notes(n)}`];
   if (want("args")) out.push(`args: ${capped(n.full?.args ?? n.args)}`);
   const result = n.full?.out ?? n.err ?? n.ret;
-  if (want("result") && result !== undefined) out.push(`${n.err !== undefined ? "threw" : "returned"}: ${capped(result)}`);
+  // A call that did not finish, or had not yet, has no result to print.
+  const unfinished = n.err === undefined && (n.dropped || n.open);
+  if (want("result") && result !== undefined && !unfinished) out.push(`${n.err !== undefined ? "threw" : "returned"}: ${capped(result)}`);
   if (want("io")) {
     for (const e of n.edges ?? []) {
       out.push(edgeLine(e, 2));

@@ -15,7 +15,7 @@ const SOURCE_FILE = /\.[mc]?[tj]sx?$/;
 
 /**
  * Starts recording in this process: rewrites app modules as they load, installs the global `__t`
- * they call, and subscribes to I/O channels. Meant to run from `node --import pinpoint-cli/register`.
+ * they call, and subscribes to I/O channels. Meant to run from `node --import usepinpoint/register`.
  */
 export function install(config: Config = readConfig()): void {
   const scope = globalThis as { __t?: unknown };
@@ -24,9 +24,11 @@ export function install(config: Config = readConfig()): void {
 
   // Site 0 is the root of the startup trace; the functions of each file follow as it loads.
   // Site 1 is the root of a request whose calls the framework starts one by one (Next.js).
+  // Site 2 is the root of what an Effect fiber runs outside any generator.
   const sites: Site[] = [
     { file: "", line: 0, name: "startup" },
     { file: "", line: 0, name: "request" },
+    { file: "", line: 0, name: "fiber" },
   ];
   const stats: TraceStats = {
     files: 0,
@@ -62,6 +64,7 @@ export function install(config: Config = readConfig()): void {
     createRuleSource(config.out, config.app),
     0,
     1,
+    2,
   );
   scope.__t = runtime.api;
   installEdges(runtime);
@@ -123,11 +126,23 @@ export function install(config: Config = readConfig()): void {
     },
   });
 
-  process.on("exit", () => {
+  const finish = (): void => {
     runtime.flushAll();
     writeMeta();
     cache.save();
-  });
+  };
+  process.on("exit", finish);
+  // A signal nothing else handles kills the process without "exit", so what is in flight is
+  // written here and the signal sent again. When the app has its own handler, that decides.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    const last = (): void => {
+      if (process.listenerCount(signal) > 1) return;
+      process.removeListener(signal, last);
+      finish();
+      process.kill(process.pid, signal);
+    };
+    process.on(signal, last);
+  }
 }
 
 install();

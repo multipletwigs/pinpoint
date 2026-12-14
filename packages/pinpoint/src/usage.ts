@@ -49,8 +49,10 @@ pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--width <chars>]
       12ms               the call's whole duration; left out under 1 ms
       (…)                arguments with nothing readable in them
       ✗                  the call threw        ⇢  an outgoing HTTP request (req/res below it)
-      ✗ from #4          the call threw what call #4, under it, threw
+      ✗ from #4          the call threw what call #4 threw first, somewhere under it
       name ×N            N quick calls that were counted, with a first and last sample
+      [did not finish]   a generator dropped part-way: a failure or interruption passed through it
+      [resumed after N]  a generator carrying on from an earlier trace, N ms after it was suspended
       [long-lived]       an object that existed before this trace (a pool, a config), shown
                          closed in "pinpoint call"; record with "pinpoint detail full" to open it
     A larger trace starts with up to four lines: where it threw, its slowest calls, its

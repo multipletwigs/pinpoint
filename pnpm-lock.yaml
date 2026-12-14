@@ -9,6 +9,10 @@ importers:
   .: {}
 
   apps/site:
+    dependencies:
+      sugar-high:
+        specifier: ^2.8.0
+        version: 2.8.0
     devDependencies:
       typescript:
         specifier: ~7.0.2
@@ -19,15 +23,15 @@ importers:
 
   apps/viewer:
     dependencies:
-      pinpoint-cli:
-        specifier: workspace:*
-        version: link:../../packages/pinpoint
       react:
         specifier: ^19.3.1
         version: 19.3.1
       react-dom:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
+      usepinpoint:
+        specifier: workspace:*
+        version: link:../../packages/pinpoint
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
@@ -743,6 +747,9 @@ packages:
     resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
     engines: {node: '>=6.0.0'}
 
+  sugar-high@2.8.0:
+    resolution: {integrity: sha512-tiuB19ISlqfAO0JiggnCuWhOC+IrB6Mh6bSTXY+BXQ42hGU8ArqSp+vNkC+lH0VrhyoW4c6dSJShbE94LOHoSg==}
+
   tinyglobby@0.2.17:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
@@ -1241,6 +1248,8 @@ snapshots:
   scheduler@0.28.0: {}
 
   source-map-js@1.3.0: {}
+
+  sugar-high@2.8.0: {}
 
   tinyglobby@0.2.17:
     dependencies:

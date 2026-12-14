@@ -44,10 +44,13 @@ const loadParser = (): void => {
 };
 
 type WrappedFn = TS.FunctionDeclaration | TS.FunctionExpression | TS.MethodDeclaration | TS.ArrowFunction;
-type Kind = "fn" | "arrow" | "generator" | "constructor" | "accessor";
+type Kind = "fn" | "arrow" | "generator" | "asyncGenerator" | "constructor" | "accessor";
+
+const isAsyncFn = (n: WrappedFn): boolean => n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
 
 const CATCH = "}catch(__te){__t.th(__tc,__te);throw __te}finally{__t.ex(__tc)}";
 const CATCH_ASYNC = "}catch(__te){__t.th(__tc,__te);throw __te}finally{__t.ea(__tc)}";
+const CATCH_GENERATOR = "}catch(__te){__t.th(__tc,__te);throw __te}finally{__t.gx(__tc)}";
 
 const textOf = (name: TS.Node | undefined): string | undefined =>
   name && "text" in name && typeof name.text === "string" ? name.text : undefined;
@@ -80,6 +83,41 @@ const valueParent = (n: TS.Node): { parent: TS.Node; child: TS.Node } => {
   return { parent, child };
 };
 
+/**
+ * A name for a generator passed straight to a call, the way Effect code is written:
+ * `Effect.fn("charge")(function* …)` is "charge", and `const main = Effect.gen(function* …)`,
+ * with or without `.pipe(…)` after it, is "main".
+ */
+function generatorName(call: TS.CallExpression, n: WrappedFn): string | null {
+  if (ts.isCallExpression(call.expression)) {
+    const label = call.expression.arguments[0];
+    if (label && ts.isStringLiteral(label)) return label.text;
+  }
+  let value: TS.Node = call;
+  for (;;) {
+    const { parent, child } = valueParent(value);
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === child && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) {
+      value = parent.parent;
+      continue;
+    }
+    if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) return parent.name.text;
+    if (ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) return textOf(parent.name) ?? null;
+    if (ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === child)) {
+      const outer = enclosingFnName(n);
+      return outer ? `${outer}()→` : null;
+    }
+    // An unnamed `Effect.gen(function* …)` block is named after the nearest named function around it: "outer.gen".
+    if (calleeName(call.expression) === "gen") {
+      for (let p = n.parent; p; p = p.parent) {
+        if (!isWrappable(p)) continue;
+        const outer = nameOf(p);
+        if (outer !== "<anon>" && !outer.endsWith("→")) return `${outer}.gen`;
+      }
+    }
+    return null;
+  }
+}
+
 function nameOf(n: WrappedFn): string {
   const own = textOf(n.name);
   if (own !== undefined) return own;
@@ -97,6 +135,10 @@ function nameOf(n: WrappedFn): string {
     const outer = enclosingFnName(n);
     if (outer) return `${outer}()→`;
   }
+  if (ts.isCallExpression(p) && "asteriskToken" in n && n.asteriskToken) {
+    const given = generatorName(p, n);
+    if (given) return given;
+  }
   if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
     const first = p.arguments?.[0];
     const hint = first && ts.isStringLiteral(first) && first !== child ? `(${JSON.stringify(first.text)})` : "";
@@ -107,12 +149,16 @@ function nameOf(n: WrappedFn): string {
 
 const kindOf = (n: TS.Node): Kind | null => {
   if (ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n))
-    return !n.body ? null : n.asteriskToken ? "generator" : "fn";
+    return !n.body ? null : n.asteriskToken ? (isAsyncFn(n) ? "asyncGenerator" : "generator") : "fn";
   if (ts.isArrowFunction(n)) return "arrow";
   if (ts.isConstructorDeclaration(n)) return n.body ? "constructor" : null;
   if (ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n)) return n.body ? "accessor" : null;
   return null;
 };
+
+const NONE = 0;
+const PLAIN = 1;
+const GENERATOR = 2;
 
 const isFunctionLike = (n: TS.Node): boolean =>
   ts.isFunctionLike(n) && !ts.isFunctionTypeNode(n) && !ts.isConstructorTypeNode(n);
@@ -190,11 +236,31 @@ export function plan(src: string, file: string, root: string, external?: RawSour
   let unmapped = 0;
   const edits: Edit[] = [];
   const add = (pos: number, before: string, pre: boolean, depth: number, site = -1, after = "") => edits.push({ pos, before, site, after, pre, depth });
-  /** One entry per enclosing function: is it instrumented, i.e. is `__tc` in scope for its returns? */
-  const fnStack: boolean[] = [];
+  /**
+   * One entry per enclosing function: NONE when it is not instrumented, otherwise `__tc` is in
+   * scope for its returns, and for its yields when it is a GENERATOR.
+   */
+  const fnStack: number[] = [];
+
+  /**
+   * A generator stays a generator: its body reports its start, its end, and each time it hands
+   * control to whatever is driving it (`su`, just before a yield) and gets it back (`re`).
+   */
+  const wrapGenerator = (n: WrappedFn, site: number, depth: number) => {
+    const b = n.body as TS.Block;
+    let directives = 0;
+    while (directives < b.statements.length && isDirective(b.statements[directives]!)) directives++;
+    const start = directives ? b.statements[directives - 1]!.end : b.getStart(sf) + 1;
+    const end = b.end - 1;
+    if (start === end) add(end, "const __tc=__t.gn(", true, depth, site, `,arguments);try{${CATCH_GENERATOR}`);
+    else {
+      add(start, "const __tc=__t.gn(", true, depth, site, ",arguments);try{");
+      add(end, CATCH_GENERATOR, false, depth);
+    }
+  };
 
   const wrap = (n: WrappedFn, kind: "fn" | "arrow", site: number, depth: number) => {
-    const isAsync = n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
+    const isAsync = isAsyncFn(n);
     const args = kind === "arrow" ? `[${n.parameters.flatMap((p) => boundNames(p.name, [])).join(",")}]` : "arguments";
     const b = n.body!;
     if (ts.isBlock(b)) {
@@ -222,19 +288,33 @@ export function plan(src: string, file: string, root: string, external?: RawSour
   const walk = (n: TS.Node, depth: number) => {
     const kind = kindOf(n);
     let pushed = false;
-    if (kind === "fn" || kind === "arrow") {
+    if (kind === "fn" || kind === "arrow" || kind === "generator") {
       const fn = n as WrappedFn;
       const site = siteOf(fn);
-      fnStack.push(site !== null);
+      fnStack.push(site === null ? NONE : kind === "generator" ? GENERATOR : PLAIN);
       pushed = true;
-      if (site) wrap(fn, kind, sites.push(site) - 1, depth);
-      else unmapped++;
+      if (!site) unmapped++;
+      else if (kind === "generator") wrapGenerator(fn, sites.push(site) - 1, depth);
+      else wrap(fn, kind, sites.push(site) - 1, depth);
     } else {
       if (kind) skipped[kind] = (skipped[kind] ?? 0) + 1;
       if (isFunctionLike(n)) {
-        fnStack.push(false);
+        fnStack.push(NONE);
         pushed = true;
       }
+    }
+    if (ts.isYieldExpression(n) && fnStack.at(-1) === GENERATOR) {
+      // `yield x` becomes `__t.re(__tc,(yield __t.su(__tc,(x))))`; `yield* x` the same with `sd` for `su`.
+      add(n.getStart(sf), "__t.re(__tc,(", true, depth);
+      if (n.expression) {
+        add(n.expression.getStart(sf), n.asteriskToken ? " __t.sd(__tc,(" : " __t.su(__tc,(", true, depth);
+        add(n.end, "))))", false, depth);
+      } else add(n.end, " __t.su(__tc)))", false, depth);
+    }
+    if (fnStack.at(-1) === GENERATOR) {
+      // A generator resumed with `throw()` or `return()` lands in a catch or finally block, not after its yield.
+      if (ts.isCatchClause(n)) add(n.block.getStart(sf) + 1, "__t.re(__tc);", true, depth);
+      if (ts.isTryStatement(n) && n.finallyBlock) add(n.finallyBlock.getStart(sf) + 1, "__t.re(__tc);", true, depth);
     }
     if (ts.isReturnStatement(n) && n.expression && fnStack.at(-1)) {
       // Compact code writes `return(x)` or `return"x"`: the wrapper must not join onto the keyword.
