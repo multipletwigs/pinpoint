@@ -51,6 +51,7 @@ pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--width <chars>]
       ✗                  the call threw        ⇢  an outgoing HTTP request (req/res below it)
       ✗ from #4          the call threw what call #4 threw first, somewhere under it
       name ×N            N quick calls that were counted, with a first and last sample
+      #3–#42 a › b ×20   a loop: 20 calls to a in a row, each of which only called b
       [did not finish]   a generator dropped part-way: a failure or interruption passed through it
       [resumed after N]  a generator carrying on from an earlier trace, N ms after it was suspended
       [long-lived]       an object that existed before this trace (a pool, a config), shown
@@ -87,14 +88,17 @@ pinpoint top [<trace>] [--under <n>] [--dirs] [--callers <name>] [--without <nam
     again after "pinpoint detail full".
 
 pinpoint diff <trace> <trace> [--values] [--limit <n>] [--app <name>]
-    The first trace is A, the second B. Lines are grouped under the call they are in:
+    The first trace is A, the second B. Differences are listed earliest first, since what
+    comes later is usually a consequence of the first one:
+      ~ name args  A#4 (…) | B#4 (…)        (with --values) called with different arguments
+      ~ name returned  A#4 … | B#4 …        (with --values) returned something different
+      ! name  A#2 returned … | B#2 threw …  one returned and the other threw, or both threw
+                          something different; "threw from B#6" names the call that threw first
       - A#12 name(args)   called only in A, with how many calls are under it
       + B#14 name(args)   called only in B
       × name  A ×3 | B ×5 called a different number of times
-      ! name  A returned … | B threw …      one returned and the other threw, or both threw
-                          something different
       - ⇢ / + ⇢           an outgoing request made in only one
-      ⏱ name  A 4ms | B 31ms                at least twice as slow, and by 5 ms or more
+      ⏱ name  A#3 4ms | B#3 31ms            at least twice as slow, and by 5 ms or more
     A#n and B#n are handles in each trace, for "pinpoint call <trace> <n>".
     --values  also report calls whose arguments or returned value differ. Off by default,
               since ids and times differ in every run.

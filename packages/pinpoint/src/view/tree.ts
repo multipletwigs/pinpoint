@@ -70,6 +70,30 @@ const hiddenLine = (h: Hidden): string => {
 const sameLeaf = (a: TraceNode, b: TraceNode): boolean =>
   a.fn.file === b.fn.file && a.fn.line === b.fn.line && !a.children.length && !b.children.length && !a.hidden && !b.hidden && !a.edges && !b.edges;
 
+/**
+ * The functions down a call that only called the next, when nothing else happened in any of them:
+ * `customerName › getCustomer`. Siblings with the same chain are one loop doing the same work (a
+ * query per row, say) and print as one line. Null for a call that did anything else.
+ */
+const chainOf = (n: TraceNode): string | null => {
+  let key = "";
+  for (let c: TraceNode | undefined = n; c; c = c.children[0]) {
+    if (c.children.length > 1 || c.hidden || c.edges || c.err !== undefined || c.open || c.late || c.dropped || c.resumed) return null;
+    key += `${c.fn.file}:${c.fn.line}\n`;
+  }
+  return key;
+};
+const sameRun = (a: TraceNode, b: TraceNode): boolean => {
+  if (sameLeaf(a, b)) return true;
+  if (!a.children.length || !b.children.length) return false;
+  const chain = chainOf(a);
+  return chain !== null && chain === chainOf(b);
+};
+const lastOf = (n: TraceNode): TraceNode => {
+  while (n.children.length) n = n.children[n.children.length - 1]!;
+  return n;
+};
+
 interface Printer {
   compact: boolean;
   /** Compact only: the file of the last line that printed a path. The next line in that file prints `:line` alone. */
@@ -139,11 +163,14 @@ function printCompact(n: TraceNode, indent: number, p: Printer): void {
   for (let i = 0; i < kids.length; ) {
     const first = kids[i]!;
     let j = i + 1;
-    while (j < kids.length && sameLeaf(first, kids[j]!)) j++;
+    while (j < kids.length && sameRun(first, kids[j]!)) j++;
     if (j - i > 2) {
       const lastKid = kids[j - 1]!;
-      const range = p.handles ? `${handle(first)}–${handle(lastKid)} ` : "";
-      p.out.push(`${pad}  ${range}${place(first.fn, p)} ×${j - i} first(${compactArgs(first.args)}) … last(${compactArgs(lastKid.args)})`);
+      const range = p.handles ? `${handle(first)}–${handle(lastOf(lastKid))} ` : "";
+      let under = "";
+      for (let c = first.children[0]; c; c = c.children[0]) under += ` › ${c.fn.name}`;
+      const each = under ? wholeMs(first.dur) : "";
+      p.out.push(`${pad}  ${range}${place(first.fn, p)}${under} ×${j - i} first(${compactArgs(first.args)}) … last(${compactArgs(lastKid.args)})${each ? `  ${each} each` : ""}`);
     } else for (let k = i; k < j; k++) printCompact(kids[k]!, indent + 1, p);
     i = j;
   }

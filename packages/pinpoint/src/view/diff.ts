@@ -20,12 +20,6 @@ const clip = (s: string): string => (s.length > VALUE_CHARS ? `${s.slice(0, VALU
 const under = (n: TraceNode): number => (n.hiddenCalls ?? 0) + n.children.reduce((sum, c) => sum + 1 + under(c), 0);
 const request = (e: Edge): string => `${e.rpc ? `${e.rpc} ` : ""}${e.method} ${e.url.split("?")[0]} → ${e.error ? `✗ ${e.error}` : (e.status ?? "?")}`;
 
-/** The last few names of a call path; the start of a long one is the same wrappers every time. */
-const shorten = (path: string): string => {
-  const names = path.split(" › ");
-  return names.length > 4 ? `… ${names.length - 3} calls › ${names.slice(-3).join(" › ")}` : path;
-};
-
 /** For each child of `a`, the child of `b` it lines up with: the longest run of the same functions in the same order. */
 function align(a: TraceNode[], b: TraceNode[]): Map<TraceNode, TraceNode> {
   const ka = a.map((n) => key(n.fn));
@@ -57,27 +51,48 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
   const handleB = new Map(numberedCalls(b).map((n, i) => [n, i + 1]));
   const tagA = (n: TraceNode): string => `A#${handleA.get(n)}`;
   const tagB = (n: TraceNode): string => `B#${handleB.get(n)}`;
-  const found: { path: string; line: string }[] = [];
+  /** Each difference with when it happened in B (or in A, for what only A did), so the list reads in the order things went differently. */
+  const found: { at: number; rank: number; line: string }[] = [];
   let same = 0;
   /** Calls written in one trace and only counted in the other: present in both, but not comparable below that point. */
   let uneven = 0;
+  /** The call under `n` that first threw what `n` threw, when it came up from below. */
+  const origin = (n: TraceNode): TraceNode | undefined => {
+    let from = n.children.findLast((c) => c.err === n.err);
+    for (let deeper = from; deeper; deeper = deeper.children.findLast((c) => c.err === n.err)) from = deeper;
+    return from;
+  };
+  const outcome = (n: TraceNode, tag: (n: TraceNode) => string): string => {
+    if (n.err === undefined) return n.ret === undefined || n.ret === "undefined" ? "returned" : `returned ${clip(n.ret)}`;
+    const from = origin(n);
+    return from ? `threw from ${tag(from)}` : `threw ${clip(n.err)}`;
+  };
 
-  (function compare(x: TraceNode, y: TraceNode, path: string[]): void {
+  // Times are rounded when written, so a call that starts or ends a moment outside its caller's
+  // span is held inside it, and calls that start or end together are ordered by depth: a caller
+  // starts first and ends last. A call that really outlives its caller (work that was not
+  // awaited) keeps its own times.
+  const ENDS = 1e6;
+  const ROUNDING_MS = 1;
+  (function compare(x: TraceNode, y: TraceNode, depth: number, from: number, until: number): void {
     same++;
-    const here = [...path, x.fn.name].join(" › ");
-    const add = (line: string): void => void found.push({ path: path.join(" › "), line });
-    const inside = (line: string): void => void found.push({ path: here, line });
+    const start = y.t < from && from - y.t < ROUNDING_MS ? from : y.t;
+    const stop = y.t + y.dur;
+    const end = stop > until && stop - until < ROUNDING_MS ? until : stop;
+    const add = (line: string, at = end, rank = ENDS - depth): void => void found.push({ at, rank, line });
+    const inside = (line: string, at = start): void => void found.push({ at, rank: depth + 1, line: `${line}  in ${x.fn.name}` });
 
     const threwX = x.err !== undefined;
     const threwY = y.err !== undefined;
-    if (threwX !== threwY) add(`! ${tagA(x)} ${place(x.fn)}  A ${threwX ? `threw ${clip(x.err!)}` : `returned ${clip(x.ret ?? "undefined")}`}  |  B ${tagB(y)} ${threwY ? `threw ${clip(y.err!)}` : `returned ${clip(y.ret ?? "undefined")}`}`);
-    else if (threwX && x.err !== y.err) add(`! ${tagA(x)} ${place(x.fn)}  A threw ${clip(x.err!)}  |  B ${tagB(y)} threw ${clip(y.err!)}`);
-    else if (options.values) {
-      if (x.args !== y.args) add(`~ ${tagA(x)} ${place(x.fn)} args  A (${clip(inner(x.args))})  |  B ${tagB(y)} (${clip(inner(y.args))})`);
-      if (!threwX && x.ret !== y.ret) add(`~ ${tagA(x)} ${place(x.fn)} returned  A ${clip(x.ret ?? "undefined")}  |  B ${tagB(y)} ${clip(y.ret ?? "undefined")}`);
+    if (options.values && x.args !== y.args) add(`~ ${place(x.fn)} args  ${tagA(x)} (${clip(inner(x.args))})  |  ${tagB(y)} (${clip(inner(y.args))})`, start, depth);
+    if (threwX !== threwY || (threwX && x.err !== y.err)) {
+      // An error passed up is listed just after the call that threw it, innermost caller first.
+      const thrower = threwY ? origin(y) : undefined;
+      add(`! ${place(x.fn)}  ${tagA(x)} ${outcome(x, tagA)}  |  ${tagB(y)} ${outcome(y, tagB)}`, thrower ? Math.min(thrower.t + thrower.dur, end) : end);
     }
+    else if (options.values && !threwX && x.ret !== y.ret) add(`~ ${place(x.fn)} returned  ${tagA(x)} ${clip(x.ret ?? "undefined")}  |  ${tagB(y)} ${clip(y.ret ?? "undefined")}`);
     const [fast, slow] = x.dur <= y.dur ? [x.dur, y.dur] : [y.dur, x.dur];
-    if (slow - fast >= SLOWER_MS && slow >= fast * SLOWER_RATIO) add(`⏱ ${tagA(x)} ${place(x.fn)}  A ${Math.round(x.dur)}ms  |  B ${tagB(y)} ${Math.round(y.dur)}ms`);
+    if (slow - fast >= SLOWER_MS && slow >= fast * SLOWER_RATIO) add(`⏱ ${place(x.fn)}  ${tagA(x)} ${Math.round(x.dur)}ms  |  ${tagB(y)} ${Math.round(y.dur)}ms`);
 
     const reqX = (x.edges ?? []).map(request);
     const reqY = (y.edges ?? []).map(request);
@@ -111,8 +126,19 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
       const theirs = (side === "A" ? countY : countX).get(k)?.calls ?? 0;
       if (theirs === 0) {
         const below = under(n);
-        inside(`${side === "A" ? "-" : "+"} ${side === "A" ? tagA(n) : tagB(n)} ${place(n.fn)}(${clip(inner(n.args))})${n.err !== undefined ? ` ✗ ${clip(n.err)}` : ""}  (${side} only${below ? `, ${below} ${below === 1 ? "call" : "calls"} under it` : ""})`);
-      } else if (mine === theirs) uneven++;
+        inside(`${side === "A" ? "-" : "+"} ${side === "A" ? tagA(n) : tagB(n)} ${place(n.fn)}(${clip(inner(n.args))})${n.err !== undefined ? ` ✗ ${clip(n.err)}` : ""}  (${side} only${below ? `, ${below} ${below === 1 ? "call" : "calls"} under it` : ""})`, n.t);
+      } else if (mine === theirs) {
+        // The same call is only counted on the other side. A single one still has its arguments and result there.
+        const counted = (side === "A" ? y : x).hidden?.find((h) => key(h.fn) === k);
+        if (mine !== 1 || !counted) uneven++;
+        else {
+          const tag = side === "A" ? tagA(n) : tagB(n);
+          const written = `${tag} (${clip(inner(n.args))}) ${outcome(n, side === "A" ? tagA : tagB)}`;
+          const other = `${side === "A" ? "B" : "A"} (${clip(inner(counted.first.args))}) returned ${clip(counted.first.ret)}`;
+          const differs = n.err !== undefined || (options.values && (n.args !== counted.first.args || n.ret !== counted.first.ret));
+          if (differs) found.push({ at: Math.min(n.t + n.dur, end), rank: ENDS - depth - 1, line: `${n.err !== undefined ? "!" : "~"} ${place(n.fn)}  ${side === "A" ? `${written}  |  ${other}` : `${other}  |  ${written}`}` });
+        }
+      }
       // A different count is reported once per function, below.
     };
     for (const c of x.children) if (!pairs.has(c)) lone(c, "A");
@@ -126,29 +152,27 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
     for (const h of x.hidden ?? []) if (!countY.has(key(h.fn)) && !x.children.some((c) => key(c.fn) === key(h.fn))) inside(`- ${place(h.fn)} ×${h.calls}  (A only, counted)`);
     for (const h of y.hidden ?? []) if (!countX.has(key(h.fn)) && !y.children.some((c) => key(c.fn) === key(h.fn))) inside(`+ ${place(h.fn)} ×${h.calls}  (B only, counted)`);
 
-    for (const [cx, cy] of pairs) compare(cx, cy, [...path, x.fn.name]);
-  })(a.tree, b.tree, []);
+    for (const [cx, cy] of pairs) compare(cx, cy, depth + 1, start, end);
+  })(a.tree, b.tree, 0, 0, Infinity);
 
   const out = [`A ${names.a}  ${headline(a)}  ${a.calls} calls  ${a.ms ?? "?"}ms`, `B ${names.b}  ${headline(b)}  ${b.calls} calls  ${b.ms ?? "?"}ms`];
-  if (key(a.tree.fn) !== key(b.tree.fn)) out.push(`These start in different functions (${place(a.tree.fn)} and ${place(b.tree.fn)}), so little will line up.`);
+  if (key(a.tree.fn) !== key(b.tree.fn)) out.push(`These start in different functions (${place(a.tree.fn)} and ${place(b.tree.fn)}), so few calls will match.`);
   const whatA = a.inbound ? `${a.inbound.method} ${a.inbound.url.split("?")[0]} → ${a.status ?? "?"}` : a.name;
   const whatB = b.inbound ? `${b.inbound.method} ${b.inbound.url.split("?")[0]} → ${b.status ?? "?"}` : b.name;
   if (whatA !== whatB) out.push(`! A is ${whatA}  |  B is ${whatB}`);
+  const matched = `${same} ${same === 1 ? "call" : "calls"} compared`;
   if (!found.length) {
     out.push(
       uneven
-        ? `No difference found in the ${same} written calls that line up, but that is not the whole of either trace (see below).`
-        : `No difference in what was called${options.values ? " or in the values" : ""}: ${same} written calls line up.`,
+        ? `No differences in the ${matched}, but that is not the whole of either trace (see below).`
+        : `No differences${options.values ? "" : " in what was called"}, ${matched}.`,
     );
   } else {
     const limit = options.limit ?? 40;
-    out.push(`${found.length} differences; ${same} written calls line up.`);
-    let path: string | undefined;
-    for (const d of found.slice(0, limit)) {
-      if (d.path !== path) out.push(d.path ? `under ${shorten(d.path)}` : "at the top");
-      path = d.path;
-      out.push(`  ${d.line}`);
-    }
+    // Earliest first: what comes later is usually a consequence.
+    found.sort((p, q) => p.at - q.at || p.rank - q.rank);
+    out.push(`${found.length} ${found.length === 1 ? "difference" : "differences"}, ${matched}:`);
+    for (const d of found.slice(0, limit)) out.push(`  ${d.line}`);
     if (found.length > limit) out.push(`(${limit} of ${found.length} shown; --limit ${found.length} for all)`);
   }
   if (uneven) out.push(`${uneven} ${uneven === 1 ? "call is" : "calls are"} written in one trace and only counted in the other, so what is under ${uneven === 1 ? "it" : "them"} was not compared. "pinpoint detail full" on both runs compares everything.`);

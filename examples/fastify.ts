@@ -1,17 +1,23 @@
 import Fastify from "fastify";
-import { db } from "./db.ts";
+import { getCustomer, listOrders, type Order } from "./db.ts";
 const app = Fastify();
-app.get("/orders", async () => {
-  const orders = await db.orders.list();
+
+app.get("/orders", async (req) => {
+  const status = req.query.status ?? "open";
+  const orders = await listOrders(status);
   for (const order of orders) {
     order.customer = await customerName(order.customerId);
   }
-  return { orders };
+  return { orders, total: totalOf(orders) };
 });
 
 async function customerName(id: string) {
-  const customer = await db.customers.get(id);
+  const customer = await getCustomer(id);
   return customer.name;
 }
-await app.listen({ port: 3000 });
+
+function totalOf(orders: Order[]) {
+  return orders.reduce((sum, order) => sum + order.total, 0);
+}
+await app.listen({ port: Number(process.env.PORT ?? 3000) });
 console.log("listening on http://localhost:3000");

@@ -1,20 +1,21 @@
-interface Item { sku: string; usd: number; currency: string; price?: number }
-type Rates = Record<string, number>;
-const ITEMS: Item[] = [{ sku: "tea", usd: 20, currency: "EUR" }, { sku: "mug", usd: 12, currency: "GBP" }, { sku: "pot", usd: 45, currency: "EUR" }];
-
-setInterval(syncPrices, 10_000);
+import { listItems, savePrices, type Item } from "./db.ts";
+setInterval(syncPrices, Number(process.env.EVERY_MS ?? 10_000));
 console.log("repricing every 10 seconds");
 
 async function syncPrices() {
   const rates = await fetchRates();
-  for (const item of ITEMS) reprice(item, rates);
+  const items = await listItems();
+  for (const item of items) reprice(item, rates.EUR);
+  await savePrices(items);
 }
 
-async function fetchRates(): Promise<Rates> {
-  const res = await fetch("http://localhost:4000/latest");
-  return (await res.json()) as Rates;
+async function fetchRates(): Promise<Record<string, number>> {
+  const res = await fetch(RATES_URL);
+  return await res.json();
 }
 
-function reprice(item: Item, rates: Rates) {
-  item.price = Math.round(item.usd * rates[item.currency]! * 100);
+function reprice(item: Item, rate: number) {
+  item.price = Math.round(item.usd * rate * 100);
 }
+
+const RATES_URL = `${process.env.UPSTREAM ?? "http://localhost:4000"}/latest`;

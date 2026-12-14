@@ -6,6 +6,9 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
+/* Nothing shows a scrollbar; everything that scrolls still does. */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/28px var(--sans); -webkit-font-smoothing: antialiased; }
 /*
@@ -61,9 +64,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .label { margin: 1.2rem 0 0.4rem; }
 .run { display: flex; align-items: center; gap: 0.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.5rem 0.3rem 0.9rem; font-size: 0.85rem; }
 .run code { flex: 1; min-width: 0; color: var(--fg); white-space: nowrap; overflow-x: auto; }
-#copy { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 6px; color: var(--dim); }
-#copy:hover { color: var(--fg); }
-#copy.copied { color: var(--accent); }
+.copy { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 6px; color: var(--dim); }
+.copy:hover { color: var(--fg); }
+.copy.copied { color: var(--accent); }
 
 /* The frameworks it was tried on, scrolling past. The list is in the page twice so the loop has no seam. */
 .works { display: flex; align-items: center; gap: 1.2rem; margin-top: 1.2rem; }
@@ -75,13 +78,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 @media (prefers-reduced-motion: reduce) { .marquee ul { animation: none; } }
 
 /* The examples to pick from. On a narrow window the row scrolls sideways. */
-.tabs { display: flex; gap: 0.2rem; margin: 0.2rem 0 0.6rem; overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; gap: 0.2rem; margin: 0.2rem 0 0.6rem; overflow-x: auto; }
 .tabs button { flex: none; padding: 0.1rem 0.7rem; border-radius: 6px; font-size: 0.85rem; color: var(--text); }
 .tabs button:hover { color: var(--fg); }
 .tabs button[aria-selected="true"] { color: var(--fg); background: var(--chip); }
 .tabs button:focus-visible { outline: 1px solid var(--dim); }
 
-.log { margin: 0; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.9rem 0.75rem; overflow-x: auto; font: 0.69rem/1.65 var(--mono); color: var(--item); scrollbar-color: var(--line) transparent; }
+.log { margin: 0; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.9rem 0.75rem; overflow-x: auto; font: 0.69rem/1.65 var(--mono); color: var(--item); }
 /* Side by side the long error wraps. A narrow window stacks the two boxes and scrolls each sideways. */
 .demo { display: grid; gap: 0.75rem; margin-top: 0.4rem; }
 .demo > * { min-width: 0; }
@@ -92,16 +95,55 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* Both boxes are one fixed height, tall enough for the longest source file. The terminal scrolls to follow what it prints. */
 .demo pre { height: calc(19 * 1.65em + 1.9rem); overflow: auto; }
 #log { position: relative; }
-.note { margin: 0 0 0.5rem; color: var(--item); font-size: 0.9rem; }
+/* The source box has a title bar with the file's name. */
+.pane { display: flex; flex-direction: column; background: var(--box); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.pane .log { border: 0; border-radius: 0; background: none; }
+.bar { margin: 0; padding: 0.35rem 0.85rem; border-bottom: 1px solid var(--line); font: 0.69rem/1.65 var(--mono); color: var(--text); }
+/* Under the conversation, as in a coding agent's terminal: what it is doing now, the box you type in, and a hint.
+   The conversation gives up exactly this much height, so both boxes stay the same size. */
+.agent { --brand: 217 119 87; --foot: 7.6em; }
+/* It has no title bar, so it also takes the height of the file's one: a line, its padding and its rule. */
+.demo .agent .log { height: calc(19 * 1.65em + 1.9rem - var(--foot) + 1.65em + 0.7rem + 1px); padding-bottom: 0.3rem; }
+.foot { height: var(--foot); padding: 0 0.75rem; font: 0.69rem/1.65 var(--mono); overflow: hidden; }
+.foot p { margin: 0; white-space: nowrap; }
+.status { color: rgb(var(--brand)); visibility: hidden; }
+.status.on { visibility: visible; }
+/* The box you type in carries the agent's name and mark, set into its border, in that agent's colour. */
+.foot .input { position: relative; margin-top: 1em; padding: 0.5em 1ch 0.4em 0; border: 1px solid rgb(var(--brand)); border-radius: 6px; color: var(--fg); }
+.legend { position: absolute; top: -0.85em; left: calc(1ch - 1px); padding: 0 1ch; background: var(--box); color: rgb(var(--brand)); }
+.legend svg { width: 1em; height: 1em; margin-right: 0.8ch; vertical-align: -0.12em; fill: currentColor; }
+.caret { display: inline-block; width: 1ch; height: 1.1em; margin-left: 1px; vertical-align: text-bottom; background: var(--dim); animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.hint { color: var(--dim); }
+/* A wrapped line continues under its text: two characters in for a mark and for output. */
+/* One column for every mark (> ⏺ ✻ ?) and one for the words after it, the same in the conversation,
+   the box at the top and the lines under it. The marks are not all in the monospace font, so each is
+   held to that width. */
+.glyph { display: inline-block; width: 2ch; text-indent: 0; }
+.foot .input .glyph { padding-left: 0.5ch; }
+.row { display: block; padding-left: 2ch; text-indent: -2ch; }
+.row.later { display: none; }
+/* What a command prints starts at the left edge, under its bullet, with only its own indentation. */
+.row.out { padding-left: 2ch; text-indent: -2ch; }
+.row.head:not(:first-child) { margin-top: 1.65em; }
+/* A diff line carries a rule and a faint wash in its colour, the way a code diff does. */
+.row.shown:is(.lost, .gained, .changed) { box-shadow: inset 2px 0 0 rgb(var(--tint)); background: rgb(var(--tint) / 0.07); }
+.row.lost { --tint: 198 45 31; }
+.row.gained { --tint: 15 138 95; }
+.row.changed { --tint: 190 130 10; }
+.bullet { color: var(--accent); }
+.you { color: var(--dim); }
+.ask { color: var(--fg); }
 .lines { position: relative; min-width: max-content; }
 .ln { display: block; padding: 0 0.4rem; }
 .no { display: inline-block; width: 1rem; margin-right: 0.6rem; text-align: right; color: var(--dim); }
 /* The line that is running: a neon pink hatched box behind the text. */
 .lines { isolation: isolate; }
-.at { position: absolute; z-index: -1; left: 0; right: 0; top: 0; height: 1.65em; border: 1px solid rgb(var(--pink) / 0.55); border-radius: 3px; background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); transition: top 0.28s ease; }
+.at { position: absolute; z-index: -1; box-sizing: border-box; left: 0; right: 0; top: 0; height: 1.65em; border: 1px solid rgb(var(--pink) / 0.55); border-radius: 3px; background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); transition: top 0.28s ease; }
 .code { --sh-identifier: #2b2b2b; --sh-sign: #8a8a8a; --sh-comment: #9a9a9a; --sh-keyword: #7a3fd6; --sh-string: #1f7a3d; --sh-class: #0b63c4; --sh-property: #0b63c4; --sh-entity: #9a5b00; --sh-jsxliterals: #2b2b2b; }
 .log:focus-visible { outline: 1px solid var(--dim); }
-.piece { opacity: 0; transition: opacity 0.18s; }
+/* What is printed appears at once, as in a terminal. */
+.piece { opacity: 0; }
 .piece.in { opacity: 1; }
 .untyped { visibility: hidden; }
 .typing { box-shadow: 1px 0 0 var(--fg); }

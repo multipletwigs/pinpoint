@@ -1,17 +1,21 @@
 import { createServer } from "node:http";
-const sessions = new Map([["tok_9f2", { id: "u_1", name: "Ada" }]]);
-const profile = (user: { id: string; name: string }) => user;
-createServer((req, res) => {
-  const user = authenticate(req.headers.authorization);
+import { countOrders, findSession, getUser, type User } from "./db.ts";
+createServer(async (req, res) => {
+  const user = await authenticate(req.headers.authorization);
   if (!user) return res.writeHead(401).end();
-  res.end(JSON.stringify(profile(user)));
-}).listen(3000, () => console.log("listening on http://localhost:3000"));
+  res.end(JSON.stringify(await profile(user)));
+}).listen(Number(process.env.PORT ?? 3000), () => console.log("listening on http://localhost:3000"));
 
-function authenticate(header?: string) {
+async function authenticate(header?: string) {
   const token = header?.replace("Bearer ", "");
   return token ? verify(token) : null;
 }
 
-function verify(token: string) {
-  return sessions.get(token) ?? null;
+async function verify(token: string) {
+  const session = await findSession(token);
+  return session ? getUser(session.userId) : null;
+}
+
+async function profile(user: User) {
+  return { ...user, orders: await countOrders(user.id) };
 }

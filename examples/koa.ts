@@ -1,13 +1,22 @@
 import Koa from "koa";
 import Router from "@koa/router";
-import { loadCart, type Coupon } from "./db.ts";
+import { findCoupon, loadCart, type Coupon } from "./db.ts";
 const router = new Router();
+
 router.get("/cart/:id/total", async (ctx) => {
-  const cart = await loadCart(ctx.params.id);
-  ctx.body = { total: applyDiscount(cart.total, cart.coupon) };
+  ctx.body = { total: await totalOf(ctx.params.id) };
 });
 
-function applyDiscount(total: number, coupon: Coupon) {
+async function totalOf(cartId: string) {
+  const cart = await loadCart(cartId);
+  const coupon = await findCoupon(cart.coupon);
+  return applyDiscount(cart.total, coupon);
+}
+
+function applyDiscount(total: number, coupon: Coupon | null) {
+  if (!coupon) return total;
   return total - total * coupon.percent;
 }
-new Koa().use(router.routes()).listen(3000, () => console.log("listening on http://localhost:3000"));
+
+const app = new Koa().use(router.routes());
+app.listen(Number(process.env.PORT ?? 3000), () => console.log("listening on http://localhost:3000"));
