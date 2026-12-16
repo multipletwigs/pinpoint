@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pinpoint: show your coding agent what the code did</title>
-<meta name="description" content="Records every function call in a Node runtime, with its arguments, result and timing, and lets a coding agent read it from the command line.">
+<meta name="description" content="Records every function call in Node.js and Go runtimes, with its arguments, result and timing, and lets a coding agent read it from the command line.">
 <meta property="og:title" content="Pinpoint">
 <meta property="og:description" content="Show your agent what the code did, with Pinpoint context.">
 <meta name="color-scheme" content="light">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath shape-rendering='crispEdges' fill='%2319a974' d='M3 1h8v2H3zM3 3h2v4H3zM11 3h2v4h-2zM3 7h8v2H3zM3 9h2v6H3z'/%3E%3C/svg%3E">
+<link rel="alternate" type="text/markdown" href="/llms.txt">
 <script type="module" src="/src/main.ts"></script>
 </head>
 <body>
@@ -25,15 +26,18 @@
   <article class="sheet">
     <h2>Show your agent what the code did, with Pinpoint context.</h2>
     <p>Pinpoint traces everything that happens in a runtime, with its arguments, results, timing and requests it made. Its output is optimized for agents to read. Never let your agents guess from source: show them exactly where to look, and save the tokens they would spend searching.</p>
-    <p>Currently supports Node and all its popular frameworks. Coming soon to Rust, Python, Go, and more.</p>
+    <p>Supports Node.js and Go with no code changes. Coming soon to Rust, Python, and more.</p>
     <p class="label">Put it in front of the command you already use:</p>
-    <div class="run"><span class="dim">$</span><code>npx usepinpoint run pnpm dev</code><button type="button" class="copy" aria-label="Copy the command"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button></div>
+    <div class="runs">
+      <div class="run"><span class="dim">$</span><code>npx usepinpoint run pnpm dev</code><span class="lang">Node.js</span><button type="button" class="copy" aria-label="Copy the Node.js command"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button></div>
+      <div class="run"><span class="dim">$</span><code>npx usepinpoint run go run .</code><span class="lang">Go</span><button type="button" class="copy" aria-label="Copy the Go command"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button></div>
+    </div>
 
     <div class="works">
       <span>Drop-in support for</span>
       <div class="marquee">
-        <ul><li>Node.js</li><li>Express</li><li>Hono</li><li>Fastify</li><li>Koa</li><li>Next.js</li><li>Effect</li></ul>
-        <ul aria-hidden="true"><li>Node.js</li><li>Express</li><li>Hono</li><li>Fastify</li><li>Koa</li><li>Next.js</li><li>Effect</li></ul>
+        <ul><li>Node.js</li><li>Go</li><li>net/http</li><li>Express</li><li>Hono</li><li>Fastify</li><li>Koa</li><li>Next.js</li><li>Effect</li></ul>
+        <ul aria-hidden="true"><li>Node.js</li><li>Go</li><li>net/http</li><li>Express</li><li>Hono</li><li>Fastify</li><li>Koa</li><li>Next.js</li><li>Effect</li></ul>
       </div>
     </div>
 
@@ -60,9 +64,9 @@
     <hr>
 
     <h3>See it yourself with pinpoint view</h3>
-    <p>The same traces as a page in your browser, with new ones arriving as your app runs. Move along a trace's timeline to see what was running, highlight the calls you want to ask about and type a question. It copies a message for your agent: the question, what those calls were given and what they returned, and the commands that read the rest.</p>
+    <p>The same traces, live in your browser. Scrub the timeline, highlight the calls you want to ask about, and copy a ready-to-paste prompt with their context for your agent.</p>
     <div class="run"><span class="dim">$</span><code>npx usepinpoint view</code><button type="button" class="copy" aria-label="Copy the command"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button></div>
-    <p class="label">This one holds the Hono example's two checkouts, and it works. Pick other calls, or the other trace:</p>
+    <p class="label">Try it below — hold <kbd class="modkey">⌘</kbd> and drag to highlight calls, or scrub the timeline:</p>
     <div class="view" id="view"></div>
     <ul>
       <li>Click a call to pick it. Cmd-click, Shift-click or a box dragged with Cmd held picks several</li>
@@ -92,12 +96,13 @@
 
     <h3>Where it runs</h3>
     <ul>
-      <li>Node.js 22.15 or newer, TypeScript or JavaScript</li>
-      <li>Express, Hono, Fastify, Koa, Next.js, Effect, node:http and plain scripts, with no setup</li>
+      <li>Node.js 22.15 or newer (TypeScript or JavaScript): Express, Hono, Fastify, Koa, Next.js, Effect, <code>node:http</code> and plain scripts</li>
+      <li>Go 1.24 or newer: <code>net/http</code>, Chi, Gin, Echo, goroutines, <code>go run</code>, <code>go test -race</code> and <code>air</code> — with zero edits to source files or <code>go.mod</code></li>
+      <li>Standalone Go binary: <code>go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest</code></li>
     </ul>
   </article>
 
-  <footer>MIT licensed. <a href="https://www.npmjs.com/package/usepinpoint">usepinpoint</a> on npm. Source on <a href="https://github.com/multipletwigs/pinpoint">GitHub</a>.</footer>
+  <footer>MIT licensed. <a href="https://www.npmjs.com/package/usepinpoint">usepinpoint</a> on npm. Source on <a href="https://github.com/multipletwigs/pinpoint">GitHub</a>. Agent docs in <a href="/llms.txt">llms.txt</a>.</footer>
 </main>
 </body>
 </html>

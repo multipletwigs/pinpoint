@@ -43,6 +43,8 @@ const RANGE_PICKS = 30;
 const LANES = 8;
 const KEY = 28;
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+const MOD = MAC ? "⌘" : "Ctrl";
+for (const el of document.querySelectorAll(".modkey")) el.textContent = MOD;
 
 const ms = (n: number): string => `${+n.toFixed(2)}ms`;
 const clock = (wall: string): string => new Date(wall).toTimeString().slice(0, 8);
@@ -67,7 +69,14 @@ root.innerHTML = `
             <div class="vstrip"></div>
             <span class="vplayhead"><em></em></span>
           </div>
-          <p class="vaxis"></p>
+          <div class="vcontrols">
+            <p class="vaxis"></p>
+            <div class="vbtns">
+              <button type="button" class="vbtn" data-action="expand">Expand all</button>
+              <button type="button" class="vbtn" data-action="clear" hidden>Clear</button>
+              <button type="button" class="vbtn" data-action="replay">Replay</button>
+            </div>
+          </div>
         </div>
         <div class="vtree"></div>
       </div>
@@ -246,7 +255,11 @@ function sync(): void {
   if (range) [band.style.left, band.style.width] = [`${(range[0] / total) * 100}%`, `${((range[1] - range[0]) / total) * 100}%`];
   axis.innerHTML = range
     ? `<span class="vselected">Selected ${ms(range[0])} to ${ms(range[1])}<button type="button" class="vclear" data-clear="range" aria-label="Clear the selected time" title="Clear the selected time">×</button></span>`
-    : "Move across the timeline to scrub through the trace. Drag to select part of it.";
+    : `<span class="vchip vhighlight"><kbd>${MOD}</kbd> drag to highlight</span><span class="vchip"><kbd>Click</kbd> pick</span><span class="vchip"><kbd>Shift</kbd> range</span>`;
+
+  const allExpanded = rows.every((r) => (r.kind === "call" ? !r.foldable || r.open : r.kind === "quick" ? r.open : true));
+  $('[data-action="expand"]').textContent = allExpanded ? "Collapse" : "Expand all";
+  $('[data-action="clear"]').hidden = !picked.length && !range;
 
   const shown = [...picked].sort((a, b) => a - b);
   const one = shown.length === 1 ? calls[shown[0]! - 1] : undefined;
@@ -383,6 +396,36 @@ tree.addEventListener("click", (e) => {
 tree.addEventListener("mousedown", (e) => (e.shiftKey || e.metaKey || e.ctrlKey) && e.preventDefault());
 root.addEventListener("click", (e) => {
   const target = e.target as Element;
+  const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
+  if (action === "expand") {
+    const allExpanded = rows.every((r) => (r.kind === "call" ? !r.foldable || r.open : r.kind === "quick" ? r.open : true));
+    const walk = (n: TraceNode): void => {
+      if (n.children.length || n.hidden?.length) toggled.set(n, !allExpanded);
+      if (n.hidden?.length) {
+        if (allExpanded) quickOpen.delete(n);
+        else quickOpen.add(n);
+      }
+      n.children.forEach(walk);
+    };
+    walk(record.tree);
+    return drawTree();
+  }
+  if (action === "clear") {
+    picked = [];
+    range = null;
+    cursor = null;
+    return sync();
+  }
+  if (action === "replay") {
+    halt();
+    open(TRACES.length - 1);
+    question.value = "";
+    sync();
+    demonstrate(true).catch((err: unknown) => {
+      if (err !== halted) throw err;
+    });
+    return;
+  }
   const clear = target.closest<HTMLElement>("[data-clear]");
   if (clear?.dataset.clear === "range") return selectRange(null);
   if (clear) {
@@ -473,6 +516,12 @@ const drop = (): void => {
 addEventListener("pointerup", drop);
 addEventListener("pointercancel", drop);
 
+// Light up the "⌘ drag to highlight" chip and switch to crosshair whenever Cmd/Ctrl is held.
+const setMod = (held: boolean): void => { win.classList.toggle("modheld", held); };
+addEventListener("keydown", (e) => (e.key === "Meta" || e.key === "Control") && setMod(true));
+addEventListener("keyup", (e) => (e.key === "Meta" || e.key === "Control") && setMod(false));
+addEventListener("blur", () => setMod(false));
+
 /** True while the pointer is showing how it works; false from the first thing the visitor does. */
 let auto = false;
 const halted = new Error("the visitor took over");
@@ -480,6 +529,7 @@ const halt = (): void => {
   if (!auto) return;
   auto = false;
   pointer.classList.remove("on", "down", "cmd");
+  win.classList.remove("modheld");
   askline.classList.remove("vfocus");
   box.hidden = true;
 };
@@ -534,15 +584,15 @@ const press = async (): Promise<void> => {
  * loaded and the charge that failed, types a question and copies the message. It writes nothing
  * to the clipboard: only the visitor's own click does.
  */
-async function demonstrate(): Promise<void> {
-  if (reducedMotion()) {
+async function demonstrate(immediate = false): Promise<void> {
+  if (!immediate && reducedMotion()) {
     picked = SHOWN;
     question.value = QUESTION;
     return sync();
   }
-  await whenSeen(root);
+  if (!immediate) await whenSeen(root);
   auto = true;
-  await step(wait(500));
+  await step(wait(immediate ? 150 : 500));
   put(within(strip, 0.02, 0.6));
   pointer.classList.add("on");
   await step(wait(450));
@@ -557,10 +607,12 @@ async function demonstrate(): Promise<void> {
   await glide(from, 650);
   await step(wait(200));
   pointer.classList.add("down", "cmd");
+  win.classList.add("modheld");
   await step(wait(250));
   await glide(to, 900, (p) => drag(inWindow(from), inWindow(p), []));
   await step(wait(450));
   pointer.classList.remove("down", "cmd");
+  win.classList.remove("modheld");
   box.hidden = true;
   await step(wait(500));
 

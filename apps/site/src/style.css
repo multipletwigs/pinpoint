@@ -1,5 +1,5 @@
 :root {
-  --bg: #f4f4f2; --sheet: #ffffff; --edge: rgb(0 0 0 / 0.08); --fg: #111111; --text: #666666; --item: #333333; --dim: #8a8a8a; --line: #e4e4e1; --box: #fafaf8; --chip: #efefec;
+  --bg: #f4f4f2; --sheet: #ffffff; --edge: rgb(0 0 0 / 0.08); --fg: #111111; --text: #4d4d4d; --item: #262626; --dim: #666666; --line: #e4e4e1; --box: #fafaf8; --chip: #efefec;
   --accent: #0f8a5f; --io: #0b63c4; --pink: 225 20 130; --guide: rgb(0 0 0 / 0.6); --err: #c62d1f; --shadow: 0 30px 60px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04);
   --wide: 68rem; --top: 5rem; --row: 4.8rem;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -22,7 +22,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/28px var
 .mark code { font: inherit; color: var(--text); user-select: all; }
 h1 { font-size: var(--row); line-height: var(--row); font-weight: 500; color: var(--fg); margin: 0; letter-spacing: -0.02em; }
 /* The title fades in from the top: one gradient across all three lines, showing only through the letters. */
-h1 { background: linear-gradient(rgb(17 17 17 / 0.62), var(--fg) 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+h1 { background: linear-gradient(rgb(17 17 17 / 0.78), var(--fg) 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 h1 span { display: block; }
 h1 ::selection { color: var(--fg); }
 
@@ -45,7 +45,7 @@ main { pointer-events: none; }
 main > * { pointer-events: auto; }
 main { position: relative; z-index: 2; max-width: var(--wide); margin: 0 auto; padding: calc(var(--top) + 3.4rem + 3 * var(--row) + 4.5rem) 1.5rem 4rem; }
 .sheet { background: var(--sheet); border: 1px solid var(--edge); box-shadow: var(--shadow); padding: 2rem 2.1rem 2.4rem; }
-.sheet > :is(h2, h3, p, ul, .run, .works) { max-width: 44rem; }
+.sheet > :is(h2, h3, p, ul, .run, .runs, .works) { max-width: 44rem; }
 h2, h3 { font: inherit; margin: 0 0 0.25rem; }
 h2 { color: var(--fg); }
 h3 { margin-top: 2.2rem; }
@@ -56,14 +56,17 @@ ul { list-style: none; margin: 0; padding: 0; }
 .sheet > ul { color: var(--item); }
 .sheet > ul > li { position: relative; padding: 0.15rem 0 0.15rem 1.05rem; }
 .sheet > ul > li::before { content: ""; position: absolute; left: 0.15rem; top: 0.95rem; width: 4px; height: 4px; border: 1px solid var(--dim); border-radius: 50%; }
-code, pre { font-family: var(--mono); }
+code, pre, kbd { font-family: var(--mono); }
 :is(li, p) code { font-size: 0.8rem; background: var(--chip); border-radius: 5px; padding: 0.15rem 0.35rem; white-space: nowrap; }
+kbd { display: inline-block; font-size: 0.72rem; line-height: 1.35; color: var(--fg); background: var(--box); border: 1px solid var(--line); box-shadow: 0 1px 0 var(--line); border-radius: 4px; padding: 0.05rem 0.35rem; vertical-align: 0.05em; }
 .dim { color: var(--dim); }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
 .label { margin: 1.2rem 0 0.4rem; }
+.runs { display: grid; gap: 0.45rem; }
 .run { display: flex; align-items: center; gap: 0.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.5rem 0.3rem 0.9rem; font-size: 0.85rem; }
 .run code { flex: 1; min-width: 0; color: var(--fg); white-space: nowrap; overflow-x: auto; }
+.run .lang { flex: none; font: 0.7rem/1.4 var(--mono); color: var(--dim); background: var(--chip); border-radius: 4px; padding: 0.08rem 0.4rem; }
 .copy { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 6px; color: var(--dim); }
 .copy:hover { color: var(--fg); }
 .copy.copied { color: var(--accent); }
@@ -139,8 +142,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .no { display: inline-block; width: 1rem; margin-right: 0.6rem; text-align: right; color: var(--dim); }
 /* The line that is running: a neon pink hatched box behind the text. */
 .lines { isolation: isolate; }
-.at { position: absolute; z-index: -1; box-sizing: border-box; left: 0; right: 0; top: 0; height: 1.65em; border: 1px solid rgb(var(--pink) / 0.55); border-radius: 3px; background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); transition: top 0.28s ease; }
-.code { --sh-identifier: #2b2b2b; --sh-sign: #8a8a8a; --sh-comment: #9a9a9a; --sh-keyword: #7a3fd6; --sh-string: #1f7a3d; --sh-class: #0b63c4; --sh-property: #0b63c4; --sh-entity: #9a5b00; --sh-jsxliterals: #2b2b2b; }
+.at { position: absolute; z-index: -1; box-sizing: border-box; left: 0; right: 0; top: 0; height: 1.65em; border: 1px solid rgb(var(--pink) / 0.45); border-radius: 3px; background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.07) 0 1px, transparent 1px 6px); transition: top 0.28s ease; }
+.code { --sh-identifier: #222222; --sh-sign: #666666; --sh-comment: #6e6e6e; --sh-keyword: #7a3fd6; --sh-string: #1f7a3d; --sh-class: #0b63c4; --sh-property: #0b63c4; --sh-entity: #9a5b00; --sh-jsxliterals: #222222; }
 .log:focus-visible { outline: 1px solid var(--dim); }
 /* What is printed appears at once, as in a terminal. */
 .piece { opacity: 0; }
@@ -189,11 +192,21 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .vstrip i { position: absolute; height: 4px; border-radius: 2px; background: #b9b9b3; }
 .vstrip i.io { background: var(--io); }
 .vstrip i.err { background: var(--err); }
-.vrange { position: absolute; top: 0; bottom: 0; border-inline: 1px solid rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.vrange { position: absolute; top: 0; bottom: 0; border-inline: 1px solid rgb(var(--pink) / 0.45); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.07) 0 1px, transparent 1px 6px); }
 .vplayhead { position: absolute; top: 0.2rem; bottom: 0; width: 1px; background: rgb(var(--pink)); }
 .vplayhead em { position: absolute; top: -0.15rem; left: 5px; padding: 0 0.35rem; border-radius: 4px; background: rgb(var(--pink)); color: #fff; font: 0.62rem/1.05rem var(--mono); white-space: nowrap; }
 .vplayhead.flip em { left: auto; right: 5px; }
-.view .vaxis { margin-top: 0.3rem; font: 0.65rem/1.6 var(--mono); color: var(--dim); }
+.vcontrols { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.35rem; font: 0.65rem/1.6 var(--mono); color: var(--dim); }
+.view .vaxis { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.vchip { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--text); }
+.vchip.vhighlight { color: var(--fg); padding: 0.05rem 0.4rem 0.05rem 0.2rem; border-radius: 5px; border: 1px solid rgb(var(--pink) / 0.35); background: rgb(var(--pink) / 0.05); transition: background 0.12s, border-color 0.12s; }
+.vchip.vhighlight kbd { font-size: 0.62rem; line-height: 1.3; padding: 0 0.28rem; border-color: rgb(var(--pink) / 0.4); color: rgb(var(--pink)); background: var(--sheet); box-shadow: none; }
+.vwin.modheld .vchip.vhighlight { background: rgb(var(--pink) / 0.14); border-color: rgb(var(--pink) / 0.7); }
+.vwin.modheld .vtree, .vwin.modheld .vcall { cursor: crosshair; }
+.vchip kbd { font-size: 0.62rem; line-height: 1.3; padding: 0 0.28rem; }
+.vbtns { display: flex; align-items: center; gap: 0.45rem; flex: none; }
+.vbtn { font: 0.65rem/1.4 var(--mono); color: var(--text); padding: 0.08rem 0.42rem; border: 1px solid var(--line); border-radius: 5px; background: var(--box); white-space: nowrap; }
+.vbtn:hover { color: var(--fg); border-color: var(--dim); }
 .vselected { color: var(--text); }
 .vclear { color: var(--dim); padding: 0 0.3rem; line-height: 1; }
 .vclear:hover { color: var(--fg); }
@@ -204,9 +217,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .vcall:hover { background: var(--box); }
 /* Scrubbing: what was running at that moment carries a rule; a selected stretch of time fades what lies outside it. */
 .vrow.now { border-radius: 0; box-shadow: inset 2px 0 0 rgb(var(--pink)); }
-.vrow.out { opacity: 0.35; }
+.vrow.out { opacity: 0.45; }
 /* A picked call carries the mark the example above gives the line that is running. */
-.vrow.picked, .vrow.picked:hover { border-color: rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.vrow.picked, .vrow.picked:hover { border-color: rgb(var(--pink) / 0.45); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.07) 0 1px, transparent 1px 6px); }
 .vtext { display: flex; gap: 0.5rem; align-items: baseline; white-space: nowrap; overflow: hidden; }
 .vtext > * { flex: none; }
 .vtext > :is(.vargs, .vret, .err) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }

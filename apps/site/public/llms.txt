@@ -1,0 +1,132 @@
+# Pinpoint
+
+> Zero-code-change runtime tracer for Node.js and Go. Records every function call (arguments, return value, error, timing) and outgoing HTTP request (with bodies) locally, and prints traces in a compact format written for AI coding agents to read.
+
+Site: https://pinpoint-orpin.vercel.app
+Source: https://github.com/multipletwigs/pinpoint
+npm: https://www.npmjs.com/package/usepinpoint
+Go module: `github.com/multipletwigs/pinpoint/packages/pinpoint-go`
+
+## Install
+
+- **Node.js (22.15+) & polyglot Node.js + Go repos:**
+  ```sh
+  npm install --save-dev usepinpoint
+  # or run without installing:
+  npx usepinpoint run pnpm dev
+  npx usepinpoint run go run .
+  ```
+- **Standalone Go binary (Go 1.24+, no edits to app source or `go.mod`):**
+  ```sh
+  go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest
+  pinpoint-go run go run .
+  pinpoint-go run go test -race -v ./...
+  ```
+
+## How an agent should use Pinpoint
+
+Look at the trace before reasoning from source code. Every request, timer tick, job, script, or test run executed under `pinpoint run` leaves a trace of what actually ran and with which values.
+
+1. **When given a trace and call handle** (e.g. `"call #27 of trace 24"`):
+   ```sh
+   pinpoint call 24 27            # full arguments, return/error, and outgoing HTTP bodies
+   pinpoint show 24 --under 27    # call tree under #27
+   pinpoint show 24               # whole trace
+   ```
+2. **When investigating or reproducing a bug** (record it yourself so old traces do not mislead you):
+   ```sh
+   pinpoint clear                 # clear old traces first
+   # send the request, run the test, or trigger the job
+   pinpoint list                  # your run is all that is listed
+   pinpoint show <trace>          # call tree; every call has a handle #n
+   pinpoint call <trace> <n>      # open one call in full
+   pinpoint find <text>           # search args, results, URLs, bodies across traces
+   pinpoint diff <good> <bad>     # earliest divergence between passing and failing runs
+   pinpoint top <trace>           # call counts per function or --dirs / --callers
+   ```
+3. **When the calls you need were folded as quick calls (`×N`):**
+   ```sh
+   pinpoint detail full --url /orders         # or --fn <name> --app <name>
+   # send the request again — no restart needed
+   ```
+4. **If `pinpoint list` shows nothing after your request:**
+   - Either the process was not started with `pinpoint run <command>`, or the app is paused.
+   - Run `pinpoint pause` to check paused apps and `pinpoint resume` to unpause.
+   - Do not guess without a trace; tell the user if the app is not recording.
+5. **Run `pinpoint --help` once** before first use — it documents every flag and notation.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `pinpoint run <cmd> [args...]` | Start any Node.js or Go command with recording enabled (`pnpm dev`, `go run .`, `go test ./...`, `air`, `node script.ts`). |
+| `pinpoint list [--last <n>] [--since <t>] [--app <name>]` | One numbered line per trace (`<n> <time> <app> <what> <kept>/<total> calls <ms>`). |
+| `pinpoint show [<trace>] [--under <n>] [--fn <names>] [--io] [--all]` | Compact call tree. `<trace>` is a trace number, URL/name substring, or `last`. |
+| `pinpoint call [<trace>] <n> [--only args\|result\|io] [--max <chars>]` | Full nested arguments, return/error, and request/response bodies for call `#n`. |
+| `pinpoint find <text> [<trace>]` | Locate any ID, URL, payload, or value across traces. |
+| `pinpoint top [<trace>] [--dirs] [--callers <name>] [--without <names>]` | Call counts per function or directory and what fanned them out. |
+| `pinpoint diff <traceA> <traceB> [--values]` | Earliest differences between two runs (calls, counts, errors, HTTP, timing). |
+| `pinpoint detail full [--fn <name>] [--url <part>] [--app <name>]` | Record every call (including quick calls) on the next matching trace without restarting. |
+| `pinpoint clear [--keep <n>]` | Delete traces (or keep newest `n`). Clear before reproducing and when file grows large. |
+| `pinpoint pause [<app>...]` / `pinpoint resume [<app>...]` | Pause or resume trace writing for noisy apps without restarting. |
+| `pinpoint prompt` | Print short instructions to paste into `AGENTS.md` or `CLAUDE.md`. |
+| `pinpoint view [<trace>]` | Local browser UI for humans to scrub timelines, highlight calls, and copy agent prompts. |
+
+Every reading command accepts `--file <path>` and `--app <name>`.
+
+## Reading `pinpoint show` notation
+
+- `#1–#4 a › b › c` — single-child call chain collapsed onto one line
+- `:51` — line 51 of the file named on the line above
+- `✗` / `✗ from #4` — call threw / returned a Go `error` (or propagated `#4`'s error)
+- `⇢ GET https://... → 200` — outgoing HTTP request (`req` / `res` bodies below)
+- `name ×N` — `N` quick calls (<5 ms, no I/O or error) folded with first and last samples
+- `[long-lived]` — object seen in an earlier trace (pool, config, client); record with `pinpoint detail full` to inspect its fields
+
+## When to pause and resume collection
+
+- **Pause (`pinpoint pause <app>`):**
+  - When a noisy worker, cron ticker, or health-check poller floods `pinpoint list` or grows the trace file while you investigate another app.
+  - Before bulk/high-volume runs (DB seeds, migrations, load tests) whose traces you do not need.
+  - When leaving a dev server running while not actively debugging.
+- **Resume (`pinpoint resume [<app>]`):**
+  - Right before reproducing a bug or inspecting that app (`resume` → `clear` → reproduce).
+  - Whenever an expected app stops appearing in `pinpoint list` (`pinpoint pause` lists what is currently paused).
+
+Pausing requires no restart, preserves existing traces, and prevents paused apps from consuming waiting `pinpoint detail` rules.
+
+## Setup & registering apps (`pinpoint.json`)
+
+Place `pinpoint.json` in the repo root (or any parent directory). Paths are relative to that file. Without one, Pinpoint writes `traces.jsonl`, records the current directory, and names the app from `package.json` or `go.mod`.
+
+Single app:
+```json
+{
+  "out": ".pinpoint/traces.jsonl",
+  "root": "src"
+}
+```
+
+Multiple apps (monorepo or polyglot Node.js + Go):
+```json
+{
+  "out": ".pinpoint/traces.jsonl",
+  "apps": {
+    "api":     { "dirs": ["apps/api/src", "packages"], "script": "dev" },
+    "worker":  { "dirs": ["apps/api/src", "packages"], "script": "dev:worker" },
+    "web":     "apps/web/src",
+    "billing": "services/billing"
+  }
+}
+```
+
+- With `apps`, only processes started inside an app's first directory (or its package) are recorded under that name; code across all listed `dirs` is recorded. Unregistered processes are skipped.
+- Two apps sharing a directory are distinguished by `script` (Node.js package script) or `PINPOINT_APP=<name>` (Go / standalone processes).
+- Keep the trace file out of git (`.gitignore`): traces contain payloads, arguments, and secrets handled by the app.
+- Environment overrides (`PINPOINT_OUT`, `PINPOINT_ROOT`, `PINPOINT_APP`, `PINPOINT_DETAIL`, `PINPOINT_MIN_MS`) take precedence over `pinpoint.json`.
+
+## Links
+
+- [Reference docs](https://github.com/multipletwigs/pinpoint/blob/main/docs/reference.md)
+- [Go recorder docs](https://github.com/multipletwigs/pinpoint/blob/main/packages/pinpoint-go/README.md)
+- [Examples](https://github.com/multipletwigs/pinpoint/tree/main/examples)

@@ -1,6 +1,6 @@
 /* The same paper, column, sheet and type as the landing page (apps/site/src/style.css). */
 :root {
-  --bg: #f4f4f2; --sheet: #ffffff; --edge: rgb(0 0 0 / 0.08); --fg: #111111; --text: #666666; --item: #333333; --dim: #8a8a8a; --line: #e4e4e1; --box: #fafaf8; --chip: #efefec;
+  --bg: #f4f4f2; --sheet: #ffffff; --edge: rgb(0 0 0 / 0.08); --fg: #111111; --text: #4d4d4d; --item: #262626; --dim: #666666; --line: #e4e4e1; --box: #fafaf8; --chip: #efefec;
   --accent: #0f8a5f; --pink: 225 20 130; --guide: rgb(0 0 0 / 0.6); --err: #c62d1f; --io: #0b63c4; --mark: #fdf3c4; --shadow: 0 30px 60px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04);
   --wide: 76rem;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -78,7 +78,7 @@ h2 { font: 0.85rem/1.6 var(--mono); font-weight: 400; color: var(--fg); margin: 
 .strip i { position: absolute; height: 4px; border-radius: 2px; background: #b9b9b3; }
 .strip i.io { background: var(--io); }
 .strip i.err { background: var(--err); }
-.strip .range { position: absolute; top: 0; bottom: 0; border-inline: 1px solid rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.strip .range { position: absolute; top: 0; bottom: 0; border-inline: 1px solid rgb(var(--pink) / 0.45); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.07) 0 1px, transparent 1px 6px); }
 .scrub > * { pointer-events: none; }
 .playhead { position: absolute; top: 0.2rem; bottom: 0; width: 1px; background: rgb(var(--pink)); }
 .playhead em { position: absolute; top: -0.15rem; left: 5px; padding: 0 0.35rem; border-radius: 4px; background: rgb(var(--pink)); color: #fff; font: 0.62rem/1.05rem var(--mono); font-style: normal; white-space: nowrap; }
@@ -98,10 +98,10 @@ h2 { font: 0.85rem/1.6 var(--mono); font-weight: 400; color: var(--fg); margin: 
 .row.call:hover { background: var(--box); }
 /* Scrubbing: what was running at that moment carries a rule; a selected stretch of time fades what lies outside it. */
 .row.now { border-radius: 0; box-shadow: inset 2px 0 0 rgb(var(--pink)); }
-.row.out { opacity: 0.35; }
+.row.out { opacity: 0.45; }
 .row.match { background: var(--mark); }
 /* The picked call carries the landing page's mark for the line that is running. */
-.row.picked, .row.picked:hover { border-color: rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.row.picked, .row.picked:hover { border-color: rgb(var(--pink) / 0.45); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.07) 0 1px, transparent 1px 6px); }
 .text { display: flex; gap: 0.5rem; align-items: baseline; white-space: nowrap; overflow: hidden; }
 .text > span { flex: none; }
 .text > .args, .text > .ret, .text > .err { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
