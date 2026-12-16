@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
@@ -30,6 +32,80 @@ const project = (): Project | undefined => {
 
 const defaultFile = (): string => process.env.PINPOINT_OUT ?? project()?.out ?? "traces.jsonl";
 
+function hashGoSource(dir: string): string {
+  const h = createHash("sha256");
+  const walk = (cur: string): void => {
+    for (const entry of readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === "bin" || entry.name.startsWith(".")) continue;
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name === "go.mod" || (entry.name.endsWith(".go") && !entry.name.endsWith("_test.go"))) {
+        h.update(path.relative(dir, full));
+        h.update(readFileSync(full));
+      }
+    }
+  };
+  walk(dir);
+  return h.digest("hex").slice(0, 16);
+}
+
+/**
+ * Ensures the self-contained `pinpoint-go` binary is available and returns its cached `go` shim
+ * directory, or undefined if Go is not installed on this machine.
+ */
+function resolveGoShimDir(env: NodeJS.ProcessEnv): string | undefined {
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const runShimDir = (bin: string): string | undefined => {
+    try {
+      const out = execFileSync(bin, ["shim-dir"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      return out && existsSync(path.join(out, `go${ext}`)) ? out : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  // 1. Prefer an explicit binary, local monorepo build, or globally `go install`ed `pinpoint-go`.
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const monorepoGoDir = path.resolve(here, "../../pinpoint-go");
+  const bundledGoDir = path.resolve(here, "./go-src");
+  const monorepoBin = path.join(monorepoGoDir, "bin", `pinpoint-go${ext}`);
+  if (existsSync(monorepoBin)) {
+    const dir = runShimDir(monorepoBin);
+    if (dir) return dir;
+  }
+  const pathBin = runShimDir(`pinpoint-go${ext}`);
+  if (pathBin) return pathBin;
+
+  // 2. Otherwise auto-build once from bundled Go source (only if `go` is installed on the machine).
+  const srcDir = process.env.PINPOINT_GO_DIR
+    ? path.resolve(process.env.PINPOINT_GO_DIR)
+    : existsSync(path.join(bundledGoDir, "go.mod"))
+      ? bundledGoDir
+      : existsSync(path.join(monorepoGoDir, "go.mod"))
+        ? monorepoGoDir
+        : undefined;
+  if (!srcDir) return undefined;
+
+  try {
+    execFileSync(`go${ext}`, ["version"], { env, stdio: "ignore" });
+  } catch {
+    return undefined;
+  }
+
+  const hash = hashGoSource(srcDir);
+  const cacheRoot = path.join(os.tmpdir(), "pinpoint-go-cli", `bin-${hash}`);
+  const cachedBin = path.join(cacheRoot, `pinpoint-go${ext}`);
+  if (!existsSync(cachedBin)) {
+    mkdirSync(cacheRoot, { recursive: true });
+    try {
+      execFileSync(`go${ext}`, ["build", "-o", cachedBin, "./cmd/pinpoint-go"], { cwd: srcDir, env, stdio: ["ignore", "ignore", "pipe"] });
+    } catch {
+      return undefined;
+    }
+  }
+  return runShimDir(cachedBin);
+}
+
 function record(command: string, args: string[]): void {
   const out = path.resolve(defaultFile());
   mkdirSync(path.dirname(out), { recursive: true });
@@ -47,16 +123,8 @@ function record(command: string, args: string[]): void {
     delete env.PINPOINT_APP;
     delete env.PINPOINT_ROOT;
   } else env.PINPOINT_ROOT = process.env.PINPOINT_ROOT ?? project()?.root ?? process.cwd();
-  const goDir = process.env.PINPOINT_GO_DIR
-    ? path.resolve(process.env.PINPOINT_GO_DIR)
-    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../pinpoint-go");
-  const goShimDir = path.join(goDir, "bin", "shim");
-  const goToolexec = path.join(goDir, "bin", "pinpoint-go-toolexec");
-  if (existsSync(path.join(goShimDir, "go")) && existsSync(goToolexec)) {
-    env.PATH = `${goShimDir}${path.delimiter}${env.PATH ?? ""}`;
-    env.PINPOINT_GO_DIR = goDir;
-    env.PINPOINT_GO_TOOLEXEC = goToolexec;
-  }
+  const goShimDir = resolveGoShimDir(env);
+  if (goShimDir) env.PATH = `${goShimDir}${path.delimiter}${env.PATH ?? ""}`;
   const child = spawn(command, args, { stdio: "inherit", env });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {

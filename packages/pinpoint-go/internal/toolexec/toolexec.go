@@ -1,4 +1,4 @@
-package main
+package toolexec
 
 import (
 	"encoding/json"
@@ -8,17 +8,20 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/multipletwigs/pinpoint-go/internal/astwrap"
-	"github.com/multipletwigs/pinpoint-go/internal/importcfg"
+	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/astwrap"
+	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/importcfg"
 )
 
-func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "pinpoint-go-toolexec: missing tool argument")
+const ModulePrefix = "github.com/multipletwigs/pinpoint/packages/pinpoint-go"
+
+// Main executes the -toolexec wrapper for a single Go toolchain invocation.
+func Main(rawArgs []string) {
+	if len(rawArgs) < 1 {
+		fmt.Fprintln(os.Stderr, "pinpoint-go toolexec: missing tool argument")
 		os.Exit(2)
 	}
-	tool := os.Args[1]
-	args := append([]string(nil), os.Args[2:]...)
+	tool := rawArgs[0]
+	args := append([]string(nil), rawArgs[1:]...)
 
 	// Pass version/id queries directly to the underlying tool.
 	for _, a := range args {
@@ -39,7 +42,7 @@ func main() {
 			defer cleanup()
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "pinpoint-go-toolexec: compile hook error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "pinpoint-go toolexec: compile hook error: %v\n", err)
 			os.Exit(1)
 		}
 		execTool(tool, patchedArgs)
@@ -50,7 +53,7 @@ func main() {
 				defer cleanup()
 			}
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "pinpoint-go-toolexec: link hook error: %v\n", err)
+				fmt.Fprintf(os.Stderr, "pinpoint-go toolexec: link hook error: %v\n", err)
 				os.Exit(1)
 			}
 			execTool(tool, patchedArgs)
@@ -71,7 +74,7 @@ func execTool(tool string, args []string) {
 		if ee, ok := err.(*exec.ExitError); ok {
 			os.Exit(ee.ExitCode())
 		}
-		fmt.Fprintf(os.Stderr, "pinpoint-go-toolexec: %v\n", err)
+		fmt.Fprintf(os.Stderr, "pinpoint-go toolexec: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -124,32 +127,21 @@ func handleLink(args []string, manifestPath string) ([]string, func(), error) {
 func handleCompile(args []string, buildingRT bool, manifestPath string) ([]string, func(), error) {
 	pkg := packageImportPath(args)
 
-	// 1. Patch Go's `runtime` package: add scalar GLS fields + newproc1 propagation + exported accessors.
 	if pkg == "runtime" {
 		return patchRuntimeCompile(args)
 	}
-
-	// 2. Patch Go's `os` package: invoke runtime.PinpointRunExit() in os.Exit.
 	if pkg == "os" {
 		return patchOSCompile(args)
 	}
-
-	// While pre-compiling pinpoint-go/rt itself, do not instrument other packages.
 	if buildingRT || manifestPath == "" {
 		return args, nil, nil
 	}
-
-	// Never instrument pinpoint-go itself.
-	if strings.HasPrefix(pkg, "github.com/multipletwigs/pinpoint-go") {
+	if strings.HasPrefix(pkg, ModulePrefix) {
 		return args, nil, nil
 	}
-
-	// 3. Patch `net/http`: inbound ServeHTTP + outbound Transport.RoundTrip.
 	if pkg == "net/http" {
 		return patchNetHTTPCompile(args, manifestPath)
 	}
-
-	// 4. Instrument user packages whose source files lie inside PINPOINT_ROOT.
 	return patchUserCompile(args, manifestPath)
 }
 
@@ -351,7 +343,6 @@ func rootsFromPinpointJSON(cwd string) []string {
 				return nil
 			}
 			if len(proj.Apps) > 0 {
-				// If PINPOINT_APP names a registered app, use its dirs directly.
 				if named := os.Getenv("PINPOINT_APP"); named != "" {
 					if raw, ok := proj.Apps[named]; ok {
 						if dirs := appDirsFromRaw(dir, raw); len(dirs) > 0 {
@@ -359,7 +350,6 @@ func rootsFromPinpointJSON(cwd string) []string {
 						}
 					}
 				}
-				// Otherwise match the app whose first directory (or go.mod root) holds cwd.
 				var bestDirs []string
 				bestLen := -1
 				for _, raw := range proj.Apps {
@@ -376,7 +366,6 @@ func rootsFromPinpointJSON(cwd string) []string {
 				if len(bestDirs) > 0 {
 					return bestDirs
 				}
-				// Fallback: include all registered app dirs so builds from repo root still instrument matching apps.
 				var all []string
 				for _, raw := range proj.Apps {
 					all = append(all, appDirsFromRaw(dir, raw)...)
@@ -492,7 +481,6 @@ func patchUserCompile(args []string, manifestPath string) ([]string, func(), err
 		}
 		res, err := astwrap.RewriteUserFile(absPath, raw)
 		if err != nil {
-			// If a file cannot be parsed (e.g. non-standard generated file), leave it untouched.
 			continue
 		}
 		if !res.Changed {
@@ -500,7 +488,6 @@ func patchUserCompile(args []string, manifestPath string) ([]string, func(), err
 		}
 		anyChanged = true
 		dst := filepath.Join(tmpDir, fmt.Sprintf("%d_%s", idx, filepath.Base(absPath)))
-		// Prepend //line so stack traces, runtime.Caller, and debug info point to the exact original path!
 		withLine := append([]byte(fmt.Sprintf("//line %s:1\n", absPath)), res.Code...)
 		if err := os.WriteFile(dst, withLine, 0o644); err != nil {
 			cleanup()

@@ -1,9 +1,11 @@
-.PHONY: build test clean
+.PHONY: build test clean install
 
 build:
-	mkdir -p bin/shim
-	go build -o bin/pinpoint-go-toolexec ./cmd/pinpoint-go-toolexec
-	go build -o bin/shim/go ./cmd/pinpoint-go-shim
+	mkdir -p bin
+	go build -o bin/pinpoint-go ./cmd/pinpoint-go
+
+install:
+	go install ./cmd/pinpoint-go
 
 test:
 	go test -v -race ./...

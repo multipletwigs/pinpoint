@@ -1,4 +1,4 @@
-package main
+package shim
 
 import (
 	"bytes"
@@ -8,47 +8,95 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
-	"github.com/multipletwigs/pinpoint-go/internal/importcfg"
+	pinpointgo "github.com/multipletwigs/pinpoint/packages/pinpoint-go"
+	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/astwrap"
+	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/importcfg"
 )
 
-func main() {
+// EnsureLinks creates cached multi-call symlinks (shim/go and pinpoint-go-toolexec)
+// pointing at the running pinpoint-go binary, returning (shimDir, toolexecPath).
+func EnsureLinks() (string, string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	self, _ = filepath.EvalSymlinks(self)
+	selfHash := hashFile(self)
+
+	base := cacheBaseDir()
+	binRoot := filepath.Join(base, "links-"+selfHash)
+	shimDir := filepath.Join(binRoot, "shim")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		return "", "", err
+	}
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	goLink := filepath.Join(shimDir, "go"+ext)
+	toolLink := filepath.Join(binRoot, "pinpoint-go-toolexec"+ext)
+	if err := ensureLink(self, goLink); err != nil {
+		return "", "", err
+	}
+	if err := ensureLink(self, toolLink); err != nil {
+		return "", "", err
+	}
+	return shimDir, toolLink, nil
+}
+
+func ensureLink(target, link string) error {
+	if dst, err := os.Readlink(link); err == nil && dst == target {
+		return nil
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(target, link); err == nil {
+		return nil
+	}
+	// Fallback for filesystems without symlink support: copy binary.
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(link, data, 0o755)
+}
+
+func cacheBaseDir() string {
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "pinpoint-go")
+}
+
+// Main runs the `go` PATH shim: intercepts build/run/test/install to inject -toolexec,
+// and passes all other go subcommands straight through untouched.
+func Main(args []string) {
 	realGo, err := findRealGo()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "pinpoint-go: cannot locate real go binary: %v\n", err)
 		os.Exit(127)
 	}
 
-	args := os.Args[1:]
 	if len(args) == 0 || !isInstrumentableSubcmd(args[0]) || hasFlag(args[1:], "-toolexec") {
 		passthrough(realGo, args, os.Environ())
 		return
 	}
 
 	toolexecPath := os.Getenv("PINPOINT_GO_TOOLEXEC")
-	goPkgDir := os.Getenv("PINPOINT_GO_DIR")
-	if toolexecPath == "" || goPkgDir == "" {
-		// Fall back relative to shim binary location: <pkg>/bin/shim/go -> <pkg>/bin/pinpoint-go-toolexec
-		if self, err := os.Executable(); err == nil {
-			self, _ = filepath.EvalSymlinks(self)
-			binDir := filepath.Dir(filepath.Dir(self))
-			if toolexecPath == "" {
-				toolexecPath = filepath.Join(binDir, "pinpoint-go-toolexec")
-			}
-			if goPkgDir == "" {
-				goPkgDir = filepath.Dir(binDir)
-			}
+	if toolexecPath == "" {
+		_, link, err := EnsureLinks()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pinpoint-go: setup links failed: %v\n", err)
+			os.Exit(1)
 		}
-	}
-
-	if _, err := os.Stat(toolexecPath); err != nil {
-		fmt.Fprintf(os.Stderr, "pinpoint-go: toolexec binary not found at %s\n", toolexecPath)
-		passthrough(realGo, args, os.Environ())
-		return
+		toolexecPath = link
 	}
 
 	race := hasFlag(args[1:], "-race")
@@ -58,14 +106,17 @@ func main() {
 		os.Exit(1)
 	}
 
-	cacheBase, err := os.UserCacheDir()
-	if err != nil || cacheBase == "" {
-		cacheBase = os.TempDir()
+	rtSrcDir, rtHash, err := ensureEmbeddedRT()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pinpoint-go: extract embedded rt failed: %v\n", err)
+		os.Exit(1)
 	}
-	toolHash := hashFile(toolexecPath)
-	rtHash := hashDir(filepath.Join(goPkgDir, "rt"))
+
+	selfPath, _ := os.Executable()
+	selfPath, _ = filepath.EvalSymlinks(selfPath)
+	toolHash := hashFile(selfPath)
 	cacheKey := shortHash(goEnv.Goversion + "|" + toolHash + "|" + rtHash)
-	goCache := filepath.Join(cacheBase, "pinpoint-go", "gocache-"+cacheKey)
+	goCache := filepath.Join(cacheBaseDir(), "gocache-"+cacheKey)
 	if err := os.MkdirAll(goCache, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "pinpoint-go: mkdir gocache: %v\n", err)
 		os.Exit(1)
@@ -78,13 +129,12 @@ func main() {
 	manifestPath := filepath.Join(goCache, fmt.Sprintf("rt-manifest-%s-%s-%s.json", goEnv.GOOS, goEnv.GOARCH, raceTag))
 
 	if !manifestValid(manifestPath) {
-		if err := buildRTManifest(realGo, toolexecPath, goPkgDir, goCache, manifestPath, race); err != nil {
+		if err := buildRTManifest(realGo, toolexecPath, rtSrcDir, goCache, manifestPath, race); err != nil {
 			fmt.Fprintf(os.Stderr, "pinpoint-go: failed to prepare runtime archive: %v\n", err)
 			os.Exit(1)
 		}
 	}
 
-	// Build final command: <realGo> <subcmd> -toolexec=<toolexecPath> <rest...>
 	finalArgs := make([]string, 0, len(args)+1)
 	finalArgs = append(finalArgs, args[0], "-toolexec="+toolexecPath)
 	finalArgs = append(finalArgs, args[1:]...)
@@ -95,6 +145,48 @@ func main() {
 		"PINPOINT_REAL_GO", realGo,
 	)
 	passthrough(realGo, finalArgs, env)
+}
+
+func ensureEmbeddedRT() (string, string, error) {
+	h := sha256.New()
+	var files []string
+	err := fs.WalkDir(pinpointgo.EmbeddedRT, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		files = append(files, p)
+		data, err := pinpointgo.EmbeddedRT.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		_, _ = h.Write([]byte(p))
+		_, _ = h.Write(data)
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	sum := hex.EncodeToString(h.Sum(nil)[:8])
+	dstDir := filepath.Join(cacheBaseDir(), "rt-src-"+sum)
+	marker := filepath.Join(dstDir, ".ready")
+	if _, err := os.Stat(marker); err == nil {
+		return dstDir, sum, nil
+	}
+	for _, rel := range files {
+		data, err := pinpointgo.EmbeddedRT.ReadFile(rel)
+		if err != nil {
+			return "", "", err
+		}
+		outPath := filepath.Join(dstDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			return "", "", err
+		}
+		if err := os.WriteFile(outPath, data, 0o644); err != nil {
+			return "", "", err
+		}
+	}
+	_ = os.WriteFile(marker, []byte("ok\n"), 0o644)
+	return dstDir, sum, nil
 }
 
 func isInstrumentableSubcmd(sub string) bool {
@@ -126,13 +218,20 @@ func findRealGo() (string, error) {
 	}
 	self, _ := os.Executable()
 	selfReal, _ := filepath.EvalSymlinks(self)
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if dir == "" {
 			continue
 		}
-		cand := filepath.Join(dir, "go")
+		cand := filepath.Join(dir, "go"+ext)
 		st, err := os.Stat(cand)
-		if err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
+		if err != nil || st.IsDir() {
+			continue
+		}
+		if runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {
 			continue
 		}
 		candReal, _ := filepath.EvalSymlinks(cand)
@@ -179,7 +278,7 @@ func manifestValid(path string) bool {
 	return true
 }
 
-func buildRTManifest(realGo, toolexecPath, goPkgDir, goCache, manifestPath string, race bool) error {
+func buildRTManifest(realGo, toolexecPath, rtSrcDir, goCache, manifestPath string, race bool) error {
 	args := []string{
 		"list",
 		"-export",
@@ -194,7 +293,7 @@ func buildRTManifest(realGo, toolexecPath, goPkgDir, goCache, manifestPath strin
 	args = append(args, "./rt")
 
 	cmd := exec.Command(realGo, args...)
-	cmd.Dir = goPkgDir
+	cmd.Dir = rtSrcDir
 	cmd.Env = setEnv(os.Environ(),
 		"GOCACHE", goCache,
 		"PINPOINT_BUILDING_RT", "1",
@@ -225,7 +324,7 @@ func buildRTManifest(realGo, toolexecPath, goPkgDir, goCache, manifestPath strin
 			pkgs[p.ImportPath] = p.Export
 		}
 	}
-	if pkgs["github.com/multipletwigs/pinpoint-go/rt"] == "" {
+	if pkgs[astwrap.RTImportPath] == "" {
 		return errors.New("rt archive missing from go list -export output")
 	}
 	return importcfg.SaveManifest(manifestPath, &importcfg.Manifest{Packages: pkgs})
@@ -281,26 +380,6 @@ func hashFile(path string) string {
 	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:8])
-}
-
-func hashDir(dir string) string {
-	h := sha256.New()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		_, _ = h.Write([]byte(e.Name()))
-		_, _ = h.Write(data)
-	}
-	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
 func shortHash(s string) string {

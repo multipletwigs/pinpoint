@@ -35,7 +35,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "mkdir -p dist && find dist -mindepth 1 -maxdepth 1 ! -name viewer -exec rm -rf {} + && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
+    "build": "mkdir -p dist && find dist -mindepth 1 -maxdepth 1 ! -name viewer -exec rm -rf {} + && tsc -p tsconfig.build.json && chmod +x dist/cli.js && node -e \"const fs=require('fs'),p=require('path'),src=p.resolve('../pinpoint-go'),dst=p.resolve('dist/go-src'); if(!fs.existsSync(src)) process.exit(0); fs.mkdirSync(dst,{recursive:true}); for(const e of ['go.mod','embed.go','rt','internal','cmd']) fs.cpSync(p.join(src,e),p.join(dst,e),{recursive:true,filter:(f)=>!f.endsWith('_test.go')});\"",
     "typecheck": "tsc --noEmit",
     "prepack": "npm run build && pnpm --filter viewer build && cp ../../README.md README.md"
   },
