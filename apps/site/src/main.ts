@@ -1,6 +1,8 @@
 import { highlight } from "sugar-high";
+import { escape, reducedMotion, wait, whenSeen } from "./dom";
 import { HARNESSES, type Harness } from "./harnesses";
 import "./style.css";
+import "./view";
 
 /**
  * One tab of the example: a source file, what one Pinpoint command prints for a run of it, and
@@ -343,7 +345,6 @@ const STEP = 650;
 const LINE = 110;
 const KEY = 20;
 
-const escape = (text: string): string => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const colour = (text: string): string =>
   escape(text)
     .replace(/⇢/g, '<span class="req">⇢</span>')
@@ -396,28 +397,14 @@ const wear = (worn: Harness): Harness => {
 };
 const named = document.querySelector<HTMLElement>("#legend")!;
 named.innerHTML = legend(wear(HARNESSES[0]!));
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setInterval(() => (named.innerHTML = legend(wear(HARNESSES[++harness % HARNESSES.length]!))), 2500);
+if (!reducedMotion()) setInterval(() => (named.innerHTML = legend(wear(HARNESSES[++harness % HARNESSES.length]!))), 2500);
 /** The mark that turns while the agent works. */
 // Each is followed by the selector that asks for the plain text form, so none is drawn as an emoji.
 const SPIN = ["·", "✢", "✻", "✽", "✻", "✢"].map((mark) => `${mark}\uFE0E`);
 /** Settles the first time a good part of the example is in the window. */
-const seen = new Promise<void>((arrived) => {
-  const demo = document.querySelector<HTMLElement>("#demo")!;
-  const look = (): void => {
-    const { top, bottom, height } = demo.getBoundingClientRect();
-    // A third of it showing is enough to start.
-    if (top > innerHeight - height / 3 || bottom < height / 3) return;
-    removeEventListener("scroll", look);
-    removeEventListener("resize", look);
-    arrived();
-  };
-  addEventListener("scroll", look, { passive: true });
-  addEventListener("resize", look);
-  look();
-});
+const seen = whenSeen(document.querySelector<HTMLElement>("#demo")!);
 /** Counts the plays started. A play stops when it is no longer the newest one. */
 let plays = 0;
-const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /**
  * The pane is a fixed height and scrolls to follow what is printed; a line takes room only once
@@ -495,7 +482,7 @@ async function play(example: Example): Promise<void> {
     }
     if (typing) await wait(STEP);
   };
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (reducedMotion()) {
     await run([""], "ask", false);
     for (const [i, command] of before.entries()) await run(command, `b${i}`, false);
     await run(["pinpoint show"], "show", false);

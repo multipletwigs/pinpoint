@@ -1,6 +1,6 @@
 :root {
   --bg: #f4f4f2; --sheet: #ffffff; --edge: rgb(0 0 0 / 0.08); --fg: #111111; --text: #666666; --item: #333333; --dim: #8a8a8a; --line: #e4e4e1; --box: #fafaf8; --chip: #efefec;
-  --accent: #0f8a5f; --pink: 225 20 130; --guide: rgb(0 0 0 / 0.6); --err: #c62d1f; --shadow: 0 30px 60px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04);
+  --accent: #0f8a5f; --io: #0b63c4; --pink: 225 20 130; --guide: rgb(0 0 0 / 0.6); --err: #c62d1f; --shadow: 0 30px 60px rgb(0 0 0 / 0.08), 0 2px 6px rgb(0 0 0 / 0.04);
   --wide: 68rem; --top: 5rem; --row: 4.8rem;
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -149,6 +149,118 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .typing { box-shadow: 1px 0 0 var(--fg); }
 .prompt { color: var(--fg); }
 .err { color: var(--err); }
+
+/* The pinpoint view demo: a small copy of the viewer's page (apps/viewer/src/index.css), and under it the message it copies. */
+.view { display: grid; gap: 0.75rem; margin: 1rem 0 1.4rem; }
+.view > * { min-width: 0; }
+@media (min-width: 60rem) { .view { margin-inline: -1rem; } }
+.view [hidden] { display: none !important; }
+.view p { margin: 0; }
+.vwin { position: relative; }
+/* The bar is the browser's: the address, which keeps the trace and the calls picked. */
+.vbar { display: flex; gap: 0.75rem; }
+.vurl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vlive, .vok { color: var(--accent); }
+.vmain { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); height: 27rem; background: var(--sheet); line-height: 1.6; }
+.vnav { border-right: 1px solid var(--line); overflow-y: auto; padding: 0.4rem; }
+.vitem { display: block; width: 100%; text-align: left; padding: 0.35rem 0.55rem; border-radius: 6px; }
+.vitem[aria-current="true"] { background: var(--chip); }
+.vitem > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vname { font: 0.69rem/1.65 var(--mono); color: var(--fg); }
+.vmeta { font-size: 0.72rem; line-height: 1.5; color: var(--dim); }
+.vitem:hover .vmeta { color: var(--text); }
+.vtrace { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.vhead { padding: 0.9rem 1.1rem 0; }
+.vtitle { font: 0.75rem/1.6 var(--mono); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view .vsub { margin: 0.05rem 0 0.5rem; font-size: 0.75rem; color: var(--dim); }
+/* The tree keeps room for the timeline and a few calls when the values under it are open. */
+.vscroll { flex: 1; min-height: 9.4rem; overflow: auto; padding: 0 1.1rem 0.6rem; }
+
+/* The whole trace on one strip, kept in view above the tree: a ruler with the time on it, the calls under it, and a playhead across both. */
+.vtimeline { position: sticky; top: 0; left: 0; z-index: 1; background: var(--sheet); padding-bottom: 0.5rem; }
+.vscrub { position: relative; cursor: ew-resize; touch-action: pan-y; user-select: none; border-radius: 6px; }
+.vscrub:focus-visible { outline: 1px solid var(--dim); outline-offset: 2px; }
+.vscrub > * { pointer-events: none; }
+.vruler { position: relative; height: 1.25rem; font: 0.62rem/1.25rem var(--mono); color: var(--dim); }
+.vruler span { position: absolute; padding-left: 4px; white-space: nowrap; }
+.vruler .vend { right: 0; padding: 0; color: var(--text); }
+.vstrip { position: relative; background: var(--box); border-radius: 6px; overflow: hidden; }
+.vstrip b { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.vstrip i { position: absolute; height: 4px; border-radius: 2px; background: #b9b9b3; }
+.vstrip i.io { background: var(--io); }
+.vstrip i.err { background: var(--err); }
+.vrange { position: absolute; top: 0; bottom: 0; border-inline: 1px solid rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.vplayhead { position: absolute; top: 0.2rem; bottom: 0; width: 1px; background: rgb(var(--pink)); }
+.vplayhead em { position: absolute; top: -0.15rem; left: 5px; padding: 0 0.35rem; border-radius: 4px; background: rgb(var(--pink)); color: #fff; font: 0.62rem/1.05rem var(--mono); white-space: nowrap; }
+.vplayhead.flip em { left: auto; right: 5px; }
+.view .vaxis { margin-top: 0.3rem; font: 0.65rem/1.6 var(--mono); color: var(--dim); }
+.vselected { color: var(--text); }
+.vclear { color: var(--dim); padding: 0 0.3rem; line-height: 1; }
+.vclear:hover { color: var(--fg); }
+
+.vtree { font: 0.69rem/1.65 var(--mono); color: var(--item); min-width: 34rem; }
+.vrow { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 4rem; gap: 0.7rem; align-items: center; padding: 0 0.4rem; border: 1px solid transparent; border-radius: 3px; }
+.vcall { cursor: pointer; }
+.vcall:hover { background: var(--box); }
+/* Scrubbing: what was running at that moment carries a rule; a selected stretch of time fades what lies outside it. */
+.vrow.now { border-radius: 0; box-shadow: inset 2px 0 0 rgb(var(--pink)); }
+.vrow.out { opacity: 0.35; }
+/* A picked call carries the mark the example above gives the line that is running. */
+.vrow.picked, .vrow.picked:hover { border-color: rgb(var(--pink) / 0.55); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.16) 0 1px, transparent 1px 6px); }
+.vtext { display: flex; gap: 0.5rem; align-items: baseline; white-space: nowrap; overflow: hidden; }
+.vtext > * { flex: none; }
+.vtext > :is(.vargs, .vret, .err) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.vedge .vtext { display: block; color: var(--io); text-overflow: ellipsis; }
+.vtoggle { display: inline-block; width: 1rem; color: var(--dim); text-align: center; }
+.vtoggle:disabled { cursor: default; }
+.vfn { color: var(--fg); font-weight: 500; }
+.vhidden .vfn { font-weight: 400; color: var(--item); }
+.vret { color: var(--accent); }
+.vtag { color: var(--text); background: var(--chip); border-radius: 5px; padding: 0 0.35rem; font-size: 0.62rem; }
+.vquick { grid-template-columns: minmax(0, 1fr); }
+.vquickline { display: flex; align-items: baseline; gap: 0.35rem; min-width: 0; color: var(--dim); white-space: nowrap; }
+.vquickline:hover { color: var(--fg); }
+.vms { text-align: right; color: var(--dim); }
+.vbar2 { position: relative; height: 5px; background: var(--chip); border-radius: 3px; }
+.vbar2 span { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--dim); }
+.vbar2 span.io { background: var(--io); }
+.vbar2 span.err { background: var(--err); }
+.vbar2 i { position: absolute; top: -4px; bottom: -4px; width: 1px; background: rgb(var(--pink)); }
+
+/* The picked calls: one line naming them, which opens into their values. */
+.vdetail { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 8.6rem; margin: 0 1.1rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
+.vdetailhead { flex: none; display: flex; align-items: baseline; gap: 0.4rem; width: 100%; padding: 0.2rem 0.6rem; text-align: left; font: 0.69rem/1.65 var(--mono); color: var(--item); }
+.vpicks { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vdetailhead:hover .vwhen { color: var(--fg); }
+.vdetail pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0.4rem 0.85rem 0.6rem; border-top: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; font: 0.69rem/1.65 var(--mono); color: var(--item); }
+.vask { flex: none; padding: 0.7rem 1.1rem 0.9rem; }
+.vaskline { display: flex; align-items: center; gap: 0.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.25rem 0.25rem 0.25rem 0.55rem; }
+.vaskline:focus-within, .vaskline.vfocus { border-color: var(--dim); }
+.vsubject { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 0.69rem/1.6 var(--mono); color: var(--text); background: var(--chip); border-radius: 5px; padding: 0.05rem 0.4rem; }
+.vsubject b { color: var(--fg); font-weight: 500; }
+.vaskline input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 0.15rem 0; font: inherit; font-size: 0.8rem; color: var(--fg); }
+.vaskline input::placeholder { color: var(--dim); }
+.vprimary { flex: none; min-width: 7.4rem; border-radius: 5px; padding: 0.1rem 0.8rem; background: var(--fg); color: var(--sheet); font-size: 0.8rem; }
+.vprimary:hover { background: var(--item); }
+.view .vhint { margin-top: 0.35rem; font-size: 0.75rem; color: var(--dim); }
+.view button:focus-visible { outline: 1px solid var(--dim); outline-offset: 1px; }
+
+/* The box dragged over the rows, and the pointer that shows how: both are placed from the corner of the demo's window. */
+.vbox { position: absolute; z-index: 5; border: 1px solid rgb(var(--pink) / 0.7); background: rgb(var(--pink) / 0.06); pointer-events: none; }
+.vcursor { position: absolute; z-index: 6; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s; }
+.vcursor.on { opacity: 1; }
+.vcursor svg { display: block; overflow: visible; filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.3)); transform-origin: 1px 1px; transition: transform 0.1s; }
+.vcursor.down svg { transform: scale(0.86); }
+/* The key held while the box is dragged. */
+.vkey { position: absolute; top: 18px; left: 14px; padding: 0 0.4rem; border-radius: 4px; background: var(--fg); color: #fff; font: 0.62rem/1.15rem var(--mono); white-space: nowrap; opacity: 0; transition: opacity 0.15s; }
+.vcursor.cmd .vkey { opacity: 1; }
+.vmsg .log { height: calc(21 * 1.65em + 1.9rem); overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.vnote { transition: color 0.2s; }
+/* A narrow window puts the list of traces above the trace. */
+@media (max-width: 52rem) {
+  .vmain { grid-template-columns: minmax(0, 1fr); grid-template-rows: 6.9rem minmax(0, 1fr); height: 34rem; }
+  .vnav { border-right: 0; border-bottom: 1px solid var(--line); }
+}
 
 footer { margin-top: 2rem; font-size: 0.85rem; color: var(--dim); }
 @media (max-width: 40rem) {

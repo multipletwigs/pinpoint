@@ -8,7 +8,7 @@
 <meta property="og:title" content="Pinpoint">
 <meta property="og:description" content="Show your agent what the code did, with Pinpoint context.">
 <meta name="color-scheme" content="light">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 3h10M5 8h8M7 13h6' stroke='%2319a974' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath shape-rendering='crispEdges' fill='%2319a974' d='M3 1h8v2H3zM3 3h2v4H3zM11 3h2v4h-2zM3 7h8v2H3zM3 9h2v6H3z'/%3E%3C/svg%3E">
 <script type="module" src="/src/main.ts"></script>
 </head>
 <body>
@@ -56,6 +56,21 @@
         </div>
       </div>
     </div>
+
+    <hr>
+
+    <h3>See it yourself with pinpoint view</h3>
+    <p>The same traces as a page in your browser, with new ones arriving as your app runs. Move along a trace's timeline to see what was running, highlight the calls you want to ask about and type a question. It copies a message for your agent: the question, what those calls were given and what they returned, and the commands that read the rest.</p>
+    <div class="run"><span class="dim">$</span><code>npx usepinpoint view</code><button type="button" class="copy" aria-label="Copy the command"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></svg></button></div>
+    <p class="label">This one holds the Hono example's two checkouts, and it works. Pick other calls, or the other trace:</p>
+    <div class="view" id="view"></div>
+    <ul>
+      <li>Click a call to pick it. Cmd-click, Shift-click or a box dragged with Cmd held picks several</li>
+      <li>Drag across the timeline to pick every call made in that stretch of time</li>
+      <li>"Show values" opens a picked call's arguments, result and request bodies in full</li>
+      <li>The address keeps the trace and the calls picked, so a link opens the same thing</li>
+      <li>One page shows every git worktree of the repository, with a switch to pause each app's recording</li>
+    </ul>
 
     <h3>Your traces stay local</h3>
     <ul>
