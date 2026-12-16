@@ -1,6 +1,6 @@
 # Pinpoint
 
-Show your agent what the code did. Pinpoint records a Node.js process call by call (arguments, results, errors, timing and the HTTP requests it made) and prints it in a compact form written for an AI agent to read.
+Show your agent what the code did. Pinpoint records a Node.js or Go process call by call (arguments, results, errors, timing and the HTTP requests it made) and prints it in a compact form written for an AI agent to read.
 
 Site: https://pinpoint-orpin.vercel.app
 
@@ -10,6 +10,7 @@ Put it in front of the command you already use:
 
 ```sh
 npx usepinpoint run pnpm dev
+npx usepinpoint run go run .
 ```
 
 Or install it, which gives you the `pinpoint` command:
@@ -18,7 +19,14 @@ Or install it, which gives you the `pinpoint` command:
 npm install --save-dev usepinpoint
 ```
 
-No app files change. Each request becomes one trace, and so does each timer tick or job.
+Standalone Go binary (0 Go dependencies):
+
+```sh
+go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest
+pinpoint-go run go run .
+```
+
+No app files or `go.mod` change. Each request becomes one trace, and so does each timer tick or job.
 
 ## Read
 
@@ -48,7 +56,8 @@ They tell it to look at the trace before reasoning from the code, how to record 
 
 ## Where it runs
 
-Node.js 22.15 or newer, TypeScript or JavaScript. Express, Hono, Fastify, Koa, Next.js (`next dev`), Effect, `node:http` and plain scripts, with no setup.
+- **Node.js 22.15 or newer** (TypeScript or JavaScript): Express, Hono, Fastify, Koa, Next.js (`next dev`), Effect, `node:http` and plain scripts, with no setup.
+- **Go 1.24 or newer**: `net/http`, Chi, Gin, Echo, goroutines, `go run`, `go test -race` and `air`, with zero edits to source files or `go.mod`.
 
 ## Your traces stay local
 
