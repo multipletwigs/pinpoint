@@ -20,9 +20,10 @@ Look in the trace before reasoning from the code: what ran, with which values, i
     pinpoint clear --keep <n>   when you are done, and whenever "pinpoint list" shows the file is
                                 large: a running app adds megabytes a minute
 
-  Nothing listed after your request? The app is not being recorded: it has to be started with
-  "pinpoint run <command>" (or a dev script that does that). A trace appearing in
-  "pinpoint list" after your request confirms it is.
+  Nothing listed after your request? Either the app is not running under
+  "pinpoint run <command>" (or a dev script that does that), or it is paused — run
+  "pinpoint pause" to check and "pinpoint resume" to unpause. A trace appearing in
+  "pinpoint list" after your request confirms it is recording.
 
 Commands. "pinpoint <command> --help" prints only that command's part of this page.
   pinpoint run <command> [args...]    Record: run a command with the recorder loaded.
@@ -36,7 +37,7 @@ Commands. "pinpoint <command> --help" prints only that command's part of this pa
                                       passing one, or before and after a change.
   pinpoint detail full                Write every call of the next trace, counted ones included.
   pinpoint clear                      Start clean: delete the recorded traces.
-  pinpoint pause <app>...             Stop writing the traces of apps you are not looking at.
+  pinpoint pause / resume [<app>...]  Pause or unpause trace collection without restarting.
   pinpoint prompt                     For a person: lines for AGENTS.md or CLAUDE.md that tell
                                       an agent this project is recorded.
   pinpoint view [<trace>]             For a person: the traces as a page in the browser.
@@ -143,11 +144,21 @@ const SECTIONS: Record<string, string> = {
     before reproducing a problem so the list holds only that run. Trace numbers are positions
     in the file, so clearing renumbers what is kept: note what you need from a trace first.`,
   pause: `pinpoint pause [<app>...]    pinpoint resume [<app>...]
-    "pause worker" stops the writing of that app's traces, so a timer that ticks every second
-    does not fill the list while you look at the api. The app keeps running and nothing
-    restarts; "resume worker" writes them again, and "resume" alone resumes every app.
-    "pinpoint pause" alone lists what is paused. An app is the name in the third column of
-    "pinpoint list".`,
+    Stops or restarts writing traces for one or more apps without restarting anything.
+    "pinpoint pause" alone lists what is paused; "pinpoint resume" alone unpauses every app.
+    An app is the name in the third column of "pinpoint list". Already-written traces stay,
+    and a paused app never consumes waiting "pinpoint detail" rules.
+
+    When to pause:
+    - A noisy worker, cron ticker or health-check poller is flooding "pinpoint list" or
+      growing the trace file while you investigate another app.
+    - Before bulk/high-volume work (DB seeds, migrations, load tests) you do not need traced.
+    - When leaving a dev server running while you are not actively debugging.
+
+    When to resume (unpause):
+    - Right before reproducing a bug or inspecting that app (resume -> clear -> reproduce).
+    - Whenever an app you expect is missing from "pinpoint list" (run "pinpoint pause" to
+      check if it was left paused, then "pinpoint resume <app>").`,
   prompt: `pinpoint prompt
     Prints a few lines to paste into AGENTS.md, CLAUDE.md or a system prompt. An agent that
     is not told a project is recorded reads the code and guesses; these lines tell it to look
