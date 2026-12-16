@@ -1,5 +1,5 @@
 /** The top of `pinpoint --help`: what to do first, then the commands. */
-const HEAD = `pinpoint: what a Node.js process did, call by call, recorded and read back
+const HEAD = `pinpoint: what a Node.js or Go process did, call by call, recorded and read back
 
 Start here. A trace is everything one request, timer tick or job did: each call with its
 arguments, result, error and timing, and each outgoing HTTP request with its bodies.
@@ -40,6 +40,7 @@ Commands. "pinpoint <command> --help" prints only that command's part of this pa
   pinpoint prompt                     For a person: lines for AGENTS.md or CLAUDE.md that tell
                                       an agent this project is recorded.
   pinpoint view [<trace>]             For a person: the traces as a page in the browser.
+  pinpoint help setup                 How to configure pinpoint.json and register apps.
 
 <trace> is a number from "pinpoint list", part of a request URL (or, for work no request
 started, of its function name), or "last" (the default).
@@ -53,10 +54,11 @@ A trace is one of:
 /** Each command's options, by command. Also what `pinpoint <command> --help` prints. */
 const SECTIONS: Record<string, string> = {
   run: `pinpoint run <command> [args...]
-    Runs the command with the recorder loaded into every Node.js process it starts, and writes
-    their traces to the trace file. Nothing in the app changes. "pinpoint run -- <command>"
-    is for a command that starts with a dash.
-    Example: pinpoint run pnpm dev`,
+    Runs the command with the recorder loaded into every Node.js and Go process it starts
+    (go run, go test, go build, air, node, tsx, next dev, pnpm dev), and writes traces to the
+    trace file. Nothing in the app or go.mod changes. "pinpoint run -- <command>" is for a
+    command that starts with a dash.
+    Examples: pinpoint run pnpm dev  |  pinpoint run go run .  |  pinpoint run go test ./...`,
   list: `pinpoint list [--last <n>] [--since <time>] [--app <name>]
     Each line: the trace's number, the local time it started, the app, what it is, and its
     calls. "8/31 calls" means 31 calls ran and 8 are written out; the rest are counted. The
@@ -160,20 +162,59 @@ const SECTIONS: Record<string, string> = {
     Run in another directory while a viewer is up, it adds that directory's traces to it.`,
 };
 
-const SETUP = `Setup: a pinpoint.json in this directory or one above it (paths relative to that file):
-    { "out": ".pinpoint/traces.jsonl", "apps": { "api": ["apps/api", "packages"], "proxy": "apps/proxy" } }
-  "out" is the trace file. With "apps", only processes started in the package that holds an
-  app's first directory are recorded, under that name, and code in all of its directories is
-  recorded. Two apps in one directory are told apart by the package script that starts each:
-    "worker": { "dirs": ["apps/api", "packages"], "script": "dev:worker" }
-  For one app: { "root": "src" }.
-  Every reading command takes --file <file> to read another trace file.`;
+const SETUP = `Setup and registering apps (pinpoint.json)
+  Place a pinpoint.json in the repo root (or any directory above where you run). All paths are
+  relative to that file. Without one, Pinpoint writes traces.jsonl, records code under the
+  current directory, and names the app after the nearest package.json or go.mod.
+
+  Single app:
+    {
+      "out": ".pinpoint/traces.jsonl",
+      "root": "src"
+    }
+
+  Several apps (monorepo or polyglot Node.js + Go):
+    {
+      "out": ".pinpoint/traces.jsonl",
+      "apps": {
+        "api":    { "dirs": ["apps/api/src", "packages"], "script": "dev" },
+        "worker": { "dirs": ["apps/api/src", "packages"], "script": "dev:worker" },
+        "web":    "apps/web/src",
+        "billing": "services/billing"
+      }
+    }
+  Each entry in "apps" is one of:
+    "dir"                                a single source directory
+    ["dir1", "dir2"]                     app code plus shared packages to record with it
+    { "dirs": [...], "script": "name" }  only processes started by that package.json script
+
+  How processes match registered apps:
+  - With "apps", only processes started inside the package/directory holding an app's first
+    directory are recorded (under that app name); code in all of its listed directories is
+    recorded. Every other process loads the recorder and does nothing.
+  - Two apps sharing a directory (e.g. api and worker) are told apart by "script" (Node.js)
+    or by setting PINPOINT_APP=<name> when starting a Go or standalone process.
+  - Filter any command to one app with --app <name> (list, show, call, find, top, detail, pause).
+
+  Wiring into your project:
+  - Put "pinpoint run" in front of your dev script, and keep a plain fallback:
+      "dev": "pinpoint run turbo run dev",   "dev:plain": "turbo run dev"
+  - Add the trace file directory (e.g. .pinpoint/ or traces.jsonl*) to .gitignore: traces
+    contain request payloads, arguments and secrets handled by the app.
+
+  Environment overrides (win over pinpoint.json):
+    PINPOINT_OUT     trace file path (every reading command also accepts --file <file>)
+    PINPOINT_ROOT    colon-separated source directories to record
+    PINPOINT_APP     app name written on each trace
+    PINPOINT_DETAIL  "spine" (default) or "full"
+    PINPOINT_MIN_MS  slow-call keep threshold in ms (default 5)`;
 
 /** What `pinpoint --help` prints. Written for an agent: it is the only instruction it needs. */
 export const USAGE = `${[HEAD, ...Object.values(SECTIONS), SETUP].join("\n\n")}\n`;
 
 /** One command's part of the help, or undefined for a name that is not a command. */
-export const usageOf = (command: string): string | undefined => SECTIONS[command === "resume" ? "pause" : command];
+export const usageOf = (command: string): string | undefined =>
+  command === "setup" ? SETUP : SECTIONS[command === "resume" ? "pause" : command];
 
 /**
  * What `pinpoint prompt` prints: lines for a project's agent instructions. Without them an agent
@@ -181,11 +222,12 @@ export const usageOf = (command: string): string | undefined => SECTIONS[command
  */
 export const PROMPT = `## Pinpoint: what the code did when it ran
 
-This project is recorded by Pinpoint. Each request, timer tick and job is a trace: every call it made with its arguments, result, error and timing, and every outgoing HTTP request. The command is \`pinpoint\` (\`npx usepinpoint\` where it is not installed).
+Pinpoint records this project's code as it runs. Each request, timer tick and job is a trace: every call it made with its arguments, result, error and timing, and every outgoing HTTP request. A script or a test run is recorded the same way. The command is \`pinpoint\` (\`npx usepinpoint\` where it is not installed).
 
-- Before working out from the code what a request or job does, or why it fails, look at its trace. What ran, in what order and with which values, is recorded.
-- To investigate something, record it yourself: \`pinpoint clear\`, reproduce it, then \`pinpoint list\`, \`pinpoint show <trace>\` and \`pinpoint call <trace> <n>\`.
+- Before fixing a bug or changing what the code does, record it and read the trace. Do this first, not after reading the code: what ran, in what order and with which values, is recorded.
+- Record anything that runs the code by putting \`pinpoint run\` in front of it: the dev server (\`pinpoint run pnpm dev\`), one test file (\`pinpoint run npx mocha test/users.js\`), or a few lines that reproduce the problem (\`pinpoint run node repro.js\`).
+- Then read it: \`pinpoint list\`, \`pinpoint show <trace>\` and \`pinpoint call <trace> <n>\`. \`pinpoint clear\` beforehand leaves only your run in the list.
 - When a message names a trace and calls ("call #27 of trace 24"), open them: \`pinpoint call 24 27\`.
 - Run \`pinpoint --help\` once before the first use: it explains the output and every command.
-- Traces appear only while the app runs under the recorder (\`pinpoint run <dev command>\`). If \`pinpoint list\` shows nothing after a request, say so; do not go on without it.
+- Only code run under the recorder leaves traces. If \`pinpoint list\` shows nothing after a run, say so; do not go on without it.
 `;

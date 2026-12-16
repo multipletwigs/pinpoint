@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
 import { findProject, type Project } from "./project.ts";
 import { viewTraces } from "./serve.ts";
@@ -46,6 +47,16 @@ function record(command: string, args: string[]): void {
     delete env.PINPOINT_APP;
     delete env.PINPOINT_ROOT;
   } else env.PINPOINT_ROOT = process.env.PINPOINT_ROOT ?? project()?.root ?? process.cwd();
+  const goDir = process.env.PINPOINT_GO_DIR
+    ? path.resolve(process.env.PINPOINT_GO_DIR)
+    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../pinpoint-go");
+  const goShimDir = path.join(goDir, "bin", "shim");
+  const goToolexec = path.join(goDir, "bin", "pinpoint-go-toolexec");
+  if (existsSync(path.join(goShimDir, "go")) && existsSync(goToolexec)) {
+    env.PATH = `${goShimDir}${path.delimiter}${env.PATH ?? ""}`;
+    env.PINPOINT_GO_DIR = goDir;
+    env.PINPOINT_GO_TOOLEXEC = goToolexec;
+  }
   const child = spawn(command, args, { stdio: "inherit", env });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {
