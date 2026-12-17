@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your bag · Fieldwork Print Shop</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/shop.css">
+  <script type="module" src="/shop.js"></script>
+</head>
+<body>
+  <header><div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 56 42" aria-hidden="true">
+        <circle cx="33" cy="11" r="8" fill="#ed8545"/>
+        <path fill="currentColor" d="M0 37 18 7l5 8L10 37zm14 0L25 18l5 8-7 11zm13 0 13-22 14 22H44l-4-7-4 7z"/>
+      </svg>
+      Fieldwork
+      <span>Print shop</span>
+    </div>
+    <div class="bag">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14l1 14H4L5 7Zm3 2V6a4 4 0 0 1 8 0v3"/></svg>
+      <span id="count">2 items</span>
+    </div>
+  </div></header>
+  <main class="wrap">
+    <section aria-labelledby="heading">
+      <h1 id="heading">Your bag</h1>
+      <article data-print="sierra">
+        <div class="art"><img src="/sierra.svg" alt="Orange sunset over a mountain lake and evergreen forest"></div>
+        <div class="details">
+          <h2>High Sierra</h2>
+          <p>Fine art print &nbsp;·&nbsp; 18 × 24 in</p>
+          <div class="stepper">
+            <button aria-label="Decrease High Sierra quantity">−</button>
+            <output>1</output>
+            <button aria-label="Increase High Sierra quantity">+</button>
+          </div>
+        </div>
+        <strong>—</strong>
+      </article>
+      <article data-print="coast">
+        <div class="art"><img src="/coast.svg" alt="California cliffs and white surf on a blue sea"></div>
+        <div class="details">
+          <h2>Big Sur</h2>
+          <p>Fine art print &nbsp;·&nbsp; 12 × 16 in</p>
+          <div class="stepper">
+            <button aria-label="Decrease Big Sur quantity">−</button>
+            <output>1</output>
+            <button aria-label="Increase Big Sur quantity">+</button>
+          </div>
+        </div>
+        <strong>—</strong>
+      </article>
+    </section>
+    <aside aria-label="Order summary">
+      <h2>Order summary</h2>
+      <form>
+        <label for="code">Discount code</label>
+        <div class="entry">
+          <input id="code" placeholder="Enter code" maxlength="24" autocomplete="off" spellcheck="false">
+          <button>Apply</button>
+        </div>
+        <div class="coupons">
+          <button type="button" aria-pressed="false">WELCOME</button>
+          <button type="button" aria-pressed="false">SPRING10</button>
+          <span>10% off each</span>
+        </div>
+      </form>
+      <div aria-live="polite">
+        <dl>
+          <div><dt>Subtotal</dt><dd id="subtotal">—</dd></div>
+          <div><dt>Shipping</dt><dd>Free</dd></div>
+          <div id="savings" hidden><dt><button id="remove" aria-label="Remove coupon"></button></dt><dd id="discount"></dd></div>
+          <div class="total"><dt>Total <small>USD</small></dt><dd id="total">—</dd></div>
+        </dl>
+        <p id="error" role="alert"></p>
+      </div>
+      <button id="order" disabled>Place demo order <span>→</span></button>
+      <p class="note">Demo store · No payment will be taken</p>
+    </aside>
+  </main>
+  <dialog>
+    <h2>Order confirmed</h2>
+    <p id="receipt"></p>
+    <form method="dialog"><button>Start over</button></form>
+  </dialog>
+</body>
+</html>

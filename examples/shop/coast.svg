@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 320">
+  <defs>
+    <linearGradient id="sea" x2=".3" y2="1">
+      <stop stop-color="#235b84"/><stop offset="1" stop-color="#4cb6b2"/>
+    </linearGradient>
+    <clipPath id="frame"><path d="M10 10H230V272H10Z"/></clipPath>
+  </defs>
+  <path fill="#fff4d9" d="M0 0H240V320H0Z"/>
+  <g clip-path="url(#frame)">
+    <path fill="#88c7ca" d="M0 0H240V272H0Z"/>
+    <circle cx="71" cy="69" r="33" fill="#ffe49c"/>
+    <path fill="#fff3cd" d="M10 84H93Q84 77 65 78Q55 64 35 74Q28 68 10 70ZM110 62H230V43Q208 32 190 45Q170 36 157 54Q128 51 110 62Z"/>
+    <path fill="#42787e" d="M40 122Q65 104 92 105L125 88 142 89 178 69 196 71 240 48V137H40Z"/>
+    <path fill="url(#sea)" d="M0 117H240V276H0Z"/>
+    <path fill="#347465" d="M76 123 128 101 159 95 203 71 240 72V163Z"/>
+    <path fill="#eea452" d="M75 122 112 116 128 109 156 108 240 82V239L185 202 144 181 173 169 143 142 112 139Z"/>
+    <path fill="#bd613b" d="M95 128 121 126 139 114 149 115 130 138ZM165 150 169 126 203 100 191 166 177 194 149 180 172 173Z"/>
+    <path fill="#fef1d3" d="M0 125H70L31 127ZM12 142H73L52 145ZM43 162H109L94 164ZM0 187H62L30 190ZM76 123L122 138Q197 154 140 180Q126 185 174 202L203 231Q148 200 122 189Q105 180 141 169Q178 152 102 140ZM66 201Q127 216 109 235Q121 217 66 201Z"/>
+    <path fill="#204949" d="M42 183 58 171 67 174 74 185ZM81 191 87 180 98 191ZM126 158 136 151 143 159Z"/>
+    <path fill="#fff4d9" d="M23 183 76 185 51 188ZM72 190 106 191 84 194ZM111 158 154 159 133 161Z"/>
+    <path fill="#827c35" d="M240 163 186 164 178 195 113 213 79 252 0 246V290H240Z"/>
+    <path fill="#203d32" d="M240 103Q196 131 206 187L180 232 119 241 66 260 0 249V290H240Z"/>
+    <path fill="none" stroke="#24372b" stroke-width="9" d="M231 191Q182 144 204 102L179 78M200 123Q194 91 142 94M200 117Q212 79 225 62"/>
+    <path fill="#153b31" d="M99 96Q110 80 130 81Q140 65 158 69Q177 62 190 76Q207 63 216 71Q226 64 240 65V93Q216 98 201 87Q177 100 159 92Q131 101 99 96ZM143 61Q152 43 177 46Q186 32 206 38Q228 26 240 33V60L205 58 172 65Z"/>
+    <path fill="#f28b43" d="M106 256 96 243 111 247 115 238 122 250ZM138 238 127 222 143 226 149 217 153 234ZM170 253 159 244 166 237 177 242 185 238 182 251Z"/>
+  </g>
+  <text x="120" y="303" fill="#19372d" text-anchor="middle" font-family="Georgia,serif" font-size="25" font-weight="bold" letter-spacing="4">BIG SUR</text>
+</svg>

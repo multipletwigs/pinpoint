@@ -11,6 +11,7 @@
     "typecheck": "pnpm --filter usepinpoint build && pnpm -r typecheck",
     "test": "pnpm -r test",
     "demo": "pnpm --silent --filter viewer... build && node packages/pinpoint/dist/cli.js demo",
+    "shop": "pnpm --silent --filter viewer... build && node examples/shop/start.mjs",
     "dev": "pnpm --filter viewer dev",
     "site": "pnpm --filter site dev"
   }
