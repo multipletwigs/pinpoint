@@ -26,6 +26,7 @@ Look in the trace before reasoning from the code: what ran, with which values, i
   "pinpoint list" after your request confirms it is recording.
 
 Commands. "pinpoint <command> --help" prints only that command's part of this page.
+  pinpoint demo                       Debug a checkout with two real local requests.
   pinpoint run <command> [args...]    Record: run a command with the recorder loaded.
                                       Example: pinpoint run pnpm dev
   pinpoint list                       What happened: one numbered line per trace.
@@ -54,6 +55,12 @@ A trace is one of:
 
 /** Each command's options, by command. Also what `pinpoint <command> --help` prints. */
 const SECTIONS: Record<string, string> = {
+  demo: `pinpoint demo [--auto] [--view]
+    Run a local shop, compare two checkouts, fix the coupon data and verify both totals.
+    Enter advances the demo. Type a and press Enter at the first stop for an agent prompt.
+    --auto   print the whole walkthrough without pauses (automatic when piped)
+    --view   open the original failing request in the browser after the walkthrough
+    Each run leaves the example and traces in its own temporary directory.`,
   run: `pinpoint run <command> [args...]
     Runs the command with the recorder loaded into every Node.js and Go process it starts
     (go run, go test, go build, air, node, tsx, next dev, pnpm dev), and writes traces to the

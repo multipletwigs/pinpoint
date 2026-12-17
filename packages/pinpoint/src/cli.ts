@@ -273,6 +273,14 @@ try {
   else if ((READ_COMMANDS as readonly string[]).includes(command)) console.log(readCommand(command as (typeof READ_COMMANDS)[number], argv, load));
   else if (command === "clear") clear(argv);
   else if (command === "detail") detail(argv);
+  else if (command === "demo") {
+    const { demo } = await import("./demo/index.ts");
+    const result = await demo(argv);
+    if (result) {
+      process.chdir(result.dir);
+      view([result.trace, "--file", "traces.jsonl"]);
+    }
+  }
   else if (command === "view") view(argv);
   else if (command === "pause" || command === "resume") pause(argv, command === "pause");
   else if (command === "run") {

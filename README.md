@@ -4,6 +4,24 @@ Show your agent what the code did. Pinpoint records a Node.js or Go process call
 
 Site: https://pinpoint-orpin.vercel.app
 
+## Live demo
+
+From a checkout of this repo, run `pnpm install` once. Then start the demo with
+
+```sh
+pnpm --silent demo
+```
+
+Two $100 carts each have a 10% coupon. Both requests return HTTP 200. One cart costs **−$900**.
+
+1. Pause on the two totals and ask the audience what they'd check first. For a live agent diagnosis, type `a` and press Enter. Paste the question and both recorded call trees into your coding agent.
+2. Press Enter to follow cart 42 through the code, then again to compare the two requests. Point out what `findRate` returned before the discount calculation ran.
+3. Press Enter to correct the coupon data and send both requests again. Check that both totals are now $90.
+
+The demo starts a real Node server on loopback and uses the Pinpoint recorder. Each run saves the shop, coupon data and traces in a fresh temporary directory. The fix is scripted. The agent step is optional and nothing is sent to an agent automatically.
+
+Use `pnpm --silent demo --view` to finish in the viewer on the original failing request, or `--auto` to skip the pauses. The built CLI also supports `pinpoint demo` with the same flags.
+
 ## Start
 
 Put it in front of the command you already use:
