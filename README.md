@@ -14,6 +14,8 @@ pnpm shop
 
 Open [the shop](http://localhost:3000) and click **WELCOME**, then **SPRING10**. Both promise 10% off the same $100 bag. Compare the two `GET /api/cart` requests in the viewer linked in your terminal. The shop reads [the coupon file](examples/shop/checkout/coupons.json) on every request, so you can edit it and click the same code again without restarting. Orders are simulated.
 
+Under **Try an error**, click **Broken coupon** (500), **Out of stock** (409) or **Payment outage** (502). Each sends one request using the current quantities and leaves your bag unchanged. In the payment trace, expand `chargeCard` to see the local payment service return 503 and its response body.
+
 The shop saves traces in `examples/shop/traces.jsonl`. To run just the shop with Node and no dependencies, use `node examples/shop/server.mjs`.
 
 ### Guided terminal demo

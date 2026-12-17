@@ -32,7 +32,13 @@ h1, h2 { font-weight: 400 }
 h1 { font-size: clamp(46px, 5vw, 68px); margin-bottom: 26px }
 h2 { font-size: 30px }
 article { gap: 26px; padding: 24px 0; border-top: 1px solid var(--line) }
-article:last-child { border-bottom: 1px solid var(--line) }
+article:last-of-type { border-bottom: 1px solid var(--line) }
+.scenarios { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 20px; font-size: 13px }
+.scenarios span { color: var(--muted); margin-right: 4px }
+.scenarios button { padding: 7px 10px; border-color: #c9cfc6 }
+.scenarios button:hover { background: #eff0e7 }
+#result:not(:empty) { margin-top: 12px; font-size: 14px }
+#result.failed { color: var(--red) }
 .art { width: 26%; aspect-ratio: 1 / 1.09; background: linear-gradient(130deg, #efecdf, #ddd7c9); display: grid; place-items: center; border-radius: 7px }
 .art img { width: 65%; box-shadow: 2px 4px 7px #281b0933, 0 1px 1px #281b092b }
 .details p { font-size: 14px; color: var(--muted); margin: 7px 0 26px }
@@ -82,7 +88,9 @@ dialog::backdrop { background: #0b2e297a }
   main { display: block; padding: 24px 0 }
   h1 { font-size: 42px; margin-bottom: 16px }
   article { padding: 16px 0; gap: 12px }
-  article:last-child { border-bottom: 0 }
+  .scenarios { margin: 14px 0; gap: 6px }
+  .scenarios span { width: 100% }
+  .scenarios button { padding: 8px 6px; font-size: 12px }
   .art { width: 28%; aspect-ratio: .84 }
   .details h2 { font-size: 23px }
   .details p { font-size: 12px; margin: 4px 0 10px }

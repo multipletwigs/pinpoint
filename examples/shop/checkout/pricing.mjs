@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 
 function findRate(code) {
   const rates = JSON.parse(readFileSync(new URL("coupons.json", import.meta.url), "utf8"));
-  return Object.hasOwn(rates, code) ? rates[code] : null;
+  if (!Object.hasOwn(rates, code)) return null;
+  if (!Number.isFinite(rates[code])) throw new Error(`Missing discount rate for ${code}`);
+  return rates[code];
 }
 
 function applyDiscount(subtotal, rate) {

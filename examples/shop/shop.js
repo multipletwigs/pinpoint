@@ -28,15 +28,20 @@ function render({ subtotal, total, discount, items }) {
   if (total < 0) $("#error").textContent = "Your total is negative. Try a different discount code.";
 }
 
+async function checkout(params, order) {
+  const url = (order ? "/api/orders?" : "/api/cart?") + new URLSearchParams(params);
+  const response = await fetch(url, { method: order ? "POST" : "GET" });
+  return { response, result: await response.json() };
+}
+
 async function update(changes, order = false) {
   if (pending) return;
   pending = true;
   const next = { ...cart, ...changes };
   $("#error").textContent = "";
+  $("#result").textContent = "";
   try {
-    const url = (order ? "/api/orders?" : "/api/cart?") + new URLSearchParams(next);
-    const response = await fetch(url, { method: order ? "POST" : "GET" });
-    const result = await response.json();
+    const { response, result } = await checkout(next, order);
     if (!response.ok) {
       $("#error").textContent = result.error;
       return;
@@ -52,6 +57,30 @@ async function update(changes, order = false) {
   } finally {
     pending = false;
   }
+}
+
+// Send one independent request without changing the bag or its applied coupon.
+for (const button of document.querySelectorAll("[data-scenario]")) {
+  button.onclick = async () => {
+    if (pending) return;
+    pending = true;
+    const output = $("#result");
+    const { scenario } = button.dataset;
+    const { sierra, coast } = cart;
+    const order = scenario !== "coupon";
+    output.classList.remove("failed");
+    output.textContent = "Checking…";
+    try {
+      const params = order ? { sierra, coast, scenario } : { sierra, coast, coupon: "VIP20" };
+      const { response, result } = await checkout(params, order);
+      output.classList.toggle("failed", !response.ok);
+      output.textContent = `HTTP ${response.status} · ${result.error ?? money.format(result.total)}`;
+    } catch {
+      output.textContent = "Couldn’t reach the shop. Check the server and try again.";
+    } finally {
+      pending = false;
+    }
+  };
 }
 
 for (const row of prints) {

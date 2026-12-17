@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { priceCart } from "./checkout/pricing.mjs";
+import { PaymentError, placeOrder, StockError } from "./checkout/order.mjs";
 
 const assets = new Map([
   ["/", ["index.html", "text/html"]],
@@ -11,7 +12,7 @@ const assets = new Map([
   ["/coast.svg", ["coast.svg", "image/svg+xml"]],
 ]);
 
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   const { pathname, searchParams } = new URL(req.url, "http://localhost");
   res.setHeader("Cache-Control", "no-store");
   const asset = assets.get(pathname);
@@ -19,6 +20,16 @@ const server = createServer((req, res) => {
     const [name, type] = asset;
     res.setHeader("Content-Type", type + "; charset=utf-8");
     return res.end(readFileSync(new URL(name, import.meta.url)));
+  }
+
+  // The mock gateway runs on the same port. Only checkout calls are instrumented.
+  if (req.method === "POST" && (pathname === "/payments" || pathname === "/payments/offline")) {
+    req.resume();
+    res.setHeader("Content-Type", "application/json");
+    if (pathname === "/payments/offline") {
+      return res.writeHead(503).end(JSON.stringify({ error: "processor_unavailable", retryAfter: 30 }));
+    }
+    return res.end(JSON.stringify({ id: "demo_payment" }));
   }
 
   const order = pathname === "/api/orders" && req.method === "POST";
@@ -31,14 +42,15 @@ const server = createServer((req, res) => {
     return res.writeHead(400).end(JSON.stringify({ error: "Choose at least one print and up to nine of each." }));
   }
   try {
-    const cart = priceCart(sierra, coast, coupon);
-    if (order && cart.total < 0) {
-      return res.writeHead(422).end(JSON.stringify({ error: "Can’t place an order with a negative total." }));
-    }
+    const cart = order
+      ? await placeOrder(sierra, coast, coupon, searchParams.get("scenario"), server.address().port)
+      : priceCart(sierra, coast, coupon);
     res.writeHead(cart.error ? 422 : order ? 201 : 200).end(JSON.stringify(cart));
   } catch (error) {
+    if (error instanceof StockError) return res.writeHead(409).end(JSON.stringify({ error: "A print in your bag just sold out." }));
+    if (error instanceof PaymentError) return res.writeHead(502).end(JSON.stringify({ error: "Payment failed. Please try again later." }));
     console.error(error);
-    res.writeHead(500).end(JSON.stringify({ error: "Couldn’t load prices. Check the coupon file and try again." }));
+    res.writeHead(500).end(JSON.stringify({ error: "Couldn’t calculate your total. Please try again." }));
   }
 });
 

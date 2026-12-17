@@ -52,6 +52,13 @@
         </div>
         <strong>—</strong>
       </article>
+      <div class="scenarios" role="group" aria-label="Simulate a checkout error">
+        <span>Try an error</span>
+        <button data-scenario="coupon">Broken coupon</button>
+        <button data-scenario="sold-out">Out of stock</button>
+        <button data-scenario="outage">Payment outage</button>
+      </div>
+      <p id="result" role="status"></p>
     </section>
     <aside aria-label="Order summary">
       <h2>Order summary</h2>
