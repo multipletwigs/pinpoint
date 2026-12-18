@@ -64,35 +64,43 @@ export function renderTop(record: TraceRecord, options: TopOptions = {}): string
     }
   };
   const without = (options.without ?? []).map((w) => w.replace(/\/+$/, ""));
-  const left = (fn: Site): boolean => without.some((w) => siteMatches(fn, w) || inside(fn, w));
-  /** Calls under `n` that are not left out. A counted call that is left out still has its own unnamed calls counted here. */
-  const beneath = (n: TraceNode): number =>
-    (n.hiddenCalls ?? 0) - (n.hidden ?? []).reduce((sum, h) => sum + (left(h.fn) ? h.calls : 0), 0) + n.children.reduce((sum, c) => sum + (left(c.fn) ? 0 : 1 + beneath(c)), 0);
+  const hasWithout = without.length > 0;
+  const left = (fn: Site): boolean => hasWithout && without.some((w) => siteMatches(fn, w) || inside(fn, w));
   const numbered = numberedCalls(record);
   const start = options.under === undefined ? record.tree : numbered[options.under - 1];
   if (!start) return `no call #${options.under} in this trace (handles run from #1 to #${numbered.length})`;
   const total = options.under === undefined ? record.calls : 1 + all(start);
   let unnamed = 0;
   let leftOut = 0;
-  (function visit(n: TraceNode, parent: TraceNode | undefined): void {
-    if (left(n.fn)) {
+  // Single O(N) bottom-up pass: returns the number of non-excluded calls beneath `n`.
+  (function visit(n: TraceNode, parent: TraceNode | undefined): number {
+    if (hasWithout && left(n.fn)) {
       leftOut += 1 + all(n);
-      return;
+      return 0;
     }
-    const direct = (n.hidden ?? []).reduce((sum, h) => sum + h.calls, 0);
-    unnamed += (n.hiddenCalls ?? direct) - direct;
-    add(n.fn, parent?.fn, 1, beneath(n));
+    let direct = 0;
+    let hiddenLeft = 0;
     for (const h of n.hidden ?? []) {
-      if (left(h.fn)) leftOut += h.calls;
-      else add(h.fn, n.fn, h.calls, 0);
+      direct += h.calls;
+      if (hasWithout && left(h.fn)) {
+        leftOut += h.calls;
+        hiddenLeft += h.calls;
+      } else add(h.fn, n.fn, h.calls, 0);
     }
+    unnamed += (n.hiddenCalls ?? direct) - direct;
     // What the counted calls called is known by function, not by caller.
     for (const f of n.hiddenInside ?? []) {
       unnamed -= f.calls;
-      if (left(f.fn)) leftOut += f.calls;
+      if (hasWithout && left(f.fn)) leftOut += f.calls;
       else add(f.fn, undefined, f.calls, 0);
     }
-    for (const c of n.children) visit(c, n);
+    let under = (n.hiddenCalls ?? 0) - hiddenLeft;
+    for (const c of n.children) {
+      if (hasWithout && left(c.fn)) leftOut += 1 + all(c);
+      else under += 1 + visit(c, n);
+    }
+    add(n.fn, parent?.fn, 1, under);
+    return under;
   })(start, undefined);
 
   const limit = options.limit ?? 20;

@@ -3,7 +3,9 @@ import type { TraceRecord } from "../types.ts";
 import type { TraceFile, TraceHeader } from "./tracefile.ts";
 
 const CHUNK = 4 * 1024 * 1024;
-/** Enough of a line to hold everything written before its call tree. */
+/** First probe for a trace header: almost every header fits well inside 1 KB. */
+const HEAD_FAST = 1024;
+/** Larger fallback when a long URL pushes `,"tree":{` past 1 KB. */
 const HEAD = 16 * 1024;
 const TREE = ',"tree":{';
 
@@ -61,7 +63,23 @@ export function openTraces(file: string): OpenTraceFile {
     }
     return buffer.toString("utf8", 0, got);
   };
-  const raw = (i: number): string => read(starts[i]!, ends[i]!);
+  const headBuf = Buffer.allocUnsafe(HEAD_FAST);
+  const readHeadFast = (from: number, len: number): string => {
+    let got = 0;
+    while (got < len) {
+      const n = readSync(fd, headBuf, got, len - got, from + got);
+      if (n <= 0) break;
+      got += n;
+    }
+    return headBuf.toString("utf8", 0, got);
+  };
+  let lastRaw: { index: number; text: string } | undefined;
+  const raw = (i: number): string => {
+    if (lastRaw?.index === i) return lastRaw.text;
+    const text = read(starts[i]!, ends[i]!);
+    lastRaw = { index: i, text };
+    return text;
+  };
   const headers: (TraceHeader | undefined)[] = [];
   let last: { index: number; record: TraceRecord } | undefined;
   const record = (i: number): TraceRecord => {
@@ -97,8 +115,15 @@ export function openTraces(file: string): OpenTraceFile {
       if (known) return known;
       // The tree is the last field and the largest. Quotes inside strings are escaped, so the
       // first `,"tree":{` in the line is the field itself.
-      const head = read(starts[i]!, Math.min(ends[i]!, starts[i]! + HEAD));
-      const cut = head.indexOf(TREE);
+      const start = starts[i]!;
+      const len = ends[i]! - start;
+      const fastLen = Math.min(len, HEAD_FAST);
+      let head = readHeadFast(start, fastLen);
+      let cut = head.indexOf(TREE);
+      if (cut < 0 && len > HEAD_FAST) {
+        head = read(start, Math.min(ends[i]!, start + HEAD));
+        cut = head.indexOf(TREE);
+      }
       if (cut > 0) return (headers[i] = JSON.parse(`${head.slice(0, cut)}}`) as TraceHeader);
       const { tree: _tree, ...header } = record(i);
       return (headers[i] = header);

@@ -7,7 +7,7 @@ import { readConfig, type Config } from "./config.ts";
 import { createRuleSource } from "./control.ts";
 import { installEdges } from "./edges.ts";
 import { createRuntime } from "./runtime.ts";
-import { externalMapUrl, type RawSourceMap } from "./sourcemap.ts";
+import { externalMapUrl, readInlineMap, type RawSourceMap } from "./sourcemap.ts";
 import { apply, plan } from "./transform.ts";
 import type { Site, TraceMeta, TraceStats } from "./types.ts";
 
@@ -107,9 +107,10 @@ export function install(config: Config = readConfig()): void {
       const map = built;
       const key = cache.key(map ? `${src}\0${map.text}` : src, file);
       let filePlan = cache.get(key);
+      const inline = readInlineMap(src);
       if (filePlan) stats.cacheHits++;
-      else cache.set(key, (filePlan = plan(src, file, config.root, map?.payload)));
-      const code = apply(src, filePlan, sites.length);
+      else cache.set(key, (filePlan = plan(src, file, config.root, map?.payload, inline)));
+      const code = apply(src, filePlan, sites.length, inline);
       for (const site of filePlan.sites) sites.push(site);
       stats.files++;
       stats.wrapped += filePlan.sites.length;

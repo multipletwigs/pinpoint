@@ -182,8 +182,11 @@ The viewer has the same switch: one button per app above the trace list. A pause
 ```sh
 pinpoint view                # the newest trace
 pinpoint view /orders        # the newest trace whose URL contains /orders
+pinpoint view --app api      # filter the trace list to one or more services (comma-separated)
 pinpoint view --port 5000 --no-open
 ```
+
+When more than one service is registered in `pinpoint.json` or present in the trace file, the filter dropdown at the top of the trace list filters by one or more services without pausing recording, and stays in the URL (`?app=api,worker`).
 
 "Clear traces" at the top deletes the recorded traces, as `pinpoint clear` does; it asks once more before it does.
 
@@ -195,7 +198,7 @@ A trace opens with every written call shown and each chain folded into one line.
 
 **Scrubbing.** The strip above the tree is the whole trace in time. Move over it and the tree follows to what was running at that moment. Drag across it to select a stretch of time: the calls made in it are picked (the first 30) and the rest fade. A click on the strip clears the selection.
 
-**Asking an agent.** The box under the tree is about the trace, or about the calls you picked: click one, Cmd-click (Ctrl-click) to add or remove another, Shift-click to pick every call shown from the last one clicked to this one. Hold Cmd (Ctrl) and drag a box, as on a canvas, to pick every row it touches; a new box starts over, and with Shift held it adds. A click on empty space lets go of what is picked. Type a question and press Enter (or press the copy shortcut with no text selected): the page copies a message to paste into your agent. It holds the question, what was recorded for those calls or that trace, the directory to work in, and the `pinpoint show` and `pinpoint call` commands that read the rest. "Show the message" displays it first.
+**Asking an agent.** The box under the tree is about the trace, or about the calls you picked: click one, Cmd-click (Ctrl-click) to add or remove another, Shift-click to pick every call shown from the last one clicked to this one. Hold Cmd (Ctrl) and drag a box, as on a canvas, to pick every row it touches; a new box starts over, and with Shift held it adds. A click on empty space lets go of what is picked. Type a question and press Enter (or press the copy shortcut with no text selected): the page copies a short message to paste into your agent with your question, the trace number (and picked call handles), the directory to work in, and the `pinpoint show` / `pinpoint call` command so the agent can inspect the trace itself. "Show the message" displays it first.
 
 **Worktrees.** One viewer shows every git worktree of the repository that has a trace file, each at its own address: `http://localhost:4747/<worktree directory>/?trace=3&call=7` (several calls as `call=2,6,7`). The menu at the top switches between them. Running `pinpoint view` in another directory while a viewer is up adds that directory's traces to it and exits, so there is one address to keep open. The viewer stops when the first command is stopped.
 

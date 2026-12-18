@@ -10,17 +10,27 @@ export const describe = (h: TraceHeader): string => headline({ ...h, app: undefi
  * (how many calls are written in full, out of how many ran), and how long it took.
  */
 export function renderList(file: TraceFile, options: ListOptions = {}): string {
-  const headers = Array.from({ length: file.count }, (_, i) => file.header(i));
-  const width = headers.reduce((w, h) => Math.max(w, h.app?.length ?? 0), 0);
-  let out: string[] = [];
-  headers.forEach((h, i) => {
-    if (options.app !== undefined && h.app !== options.app) return;
-    if (options.since !== undefined && Date.parse(h.wall) < options.since) return;
+  // When only `--last` is set, read only the tail headers instead of scanning the entire file.
+  const onlyLast = options.last !== undefined && options.app === undefined && options.since === undefined;
+  const from = onlyLast ? Math.max(0, file.count - options.last!) : 0;
+  const items: { index: number; h: TraceHeader }[] = [];
+  let width = 0;
+  for (let i = from; i < file.count; i++) {
+    const h = file.header(i);
+    if (options.app !== undefined && h.app !== options.app) continue;
+    if (options.since !== undefined && Date.parse(h.wall) < options.since) continue;
+    if (h.app && h.app.length > width) width = h.app.length;
+    items.push({ index: i, h });
+  }
+  const matched = onlyLast ? file.count : items.length;
+  if (!matched) return "no trace matches";
+  const shown = !onlyLast && options.last !== undefined && items.length > options.last ? items.slice(-options.last) : items;
+  const hidden = matched - shown.length;
+  const out: string[] = hidden > 0 ? [`(${hidden} earlier traces not shown)`] : [];
+  for (const { index: i, h } of shown) {
     out.push(`${String(i + 1).padStart(3)}  ${clock(h.wall)}  ${width ? `${(h.app ?? "").padEnd(width)}  ` : ""}${describe(h)}  ${h.kept ?? h.calls}/${h.calls} calls${h.ms === undefined ? "" : `  ${h.ms}ms`}${h.detail ? `  ${h.detail}` : ""}`);
-  });
-  const matched = out.length;
-  if (options.last !== undefined && matched > options.last) out = [`(${matched - options.last} earlier traces not shown)`, ...out.slice(-options.last)];
-  return matched ? out.join("\n") : "no trace matches";
+  }
+  return out.join("\n");
 }
 
 export interface ListOptions {
@@ -60,30 +70,33 @@ function snippet(value: string, text: string): string {
   const at = value.indexOf(text);
   const from = Math.max(0, at - SNIPPET);
   const to = Math.min(value.length, at + text.length + SNIPPET);
-  const more = value.split(text).length - 2;
+  let more = 0;
+  for (let pos = value.indexOf(text, at + text.length); pos !== -1; pos = value.indexOf(text, pos + text.length)) more++;
   return `${from > 0 ? "…" : ""}${value.slice(from, to).replace(/\s+/g, " ")}${to < value.length ? "…" : ""}${more > 0 ? `  (+${more} more in this value)` : ""}`;
 }
 
 /**
- * Every place `text` appears in the chosen traces: in a call's arguments or result, in the
- * request or response of an outgoing call, or in a function's name or file. One line per place,
- * with the call's handle for `pinpoint call`.
+ * Every place `text` appears in the chosen traces: in the incoming request URL, in a call's
+ * arguments or result, in the request or response of an outgoing call, or in a function's name
+ * or file. One line per place, with the call's handle for `pinpoint call`.
  */
 export function renderFind(file: TraceFile, text: string, indices: number[]): string {
-  // The line as written escapes quotes and backslashes, so only plain text can be checked against it.
-  const plain = !/["\\]/.test(text);
+  // JSON-escaped form of `text` for a fast raw-line pre-filter before JSON.parse.
+  // Go's encoding/json escapes `<`, `>`, `&` as `\u003c` etc., so skip the pre-filter if those appear.
+  const rawNeedle = /[<>&]/.test(text) ? null : JSON.stringify(text).slice(1, -1);
   const out: string[] = [];
   let hits = 0;
   let cutBodies = 0;
   for (const i of indices) {
     cutBodies += file.header(i).cut ?? 0;
-    if (plain && !file.raw(i).includes(text)) continue;
+    if (rawNeedle !== null && !file.raw(i).includes(rawNeedle)) continue;
     const record = file.record(i);
     const found: string[] = [];
     let handle = 0;
     const check = (where: string, label: string, value: string | undefined): void => {
       if (value !== undefined && value.includes(text)) found.push(`  ${where}  ${label}: ${snippet(value, text)}`);
     };
+    if (record.inbound) check("request", "url", record.inbound.url);
     (function visit(n: TraceNode): void {
       const where = `#${++handle} ${n.fn.name}${n.fn.file ? ` ${n.fn.file}:${n.fn.line}` : ""}`;
       if (`${n.fn.name} ${n.fn.file}`.includes(text)) found.push(`  ${where}  (the function itself)`);

@@ -2,7 +2,7 @@ import { createRequire, SourceMap, type SourceMapPayload } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type TS from "typescript";
-import { readInlineMap, shiftMappings, writeInlineMap, type InsertsByLine, type RawSourceMap } from "./sourcemap.ts";
+import { readInlineMap, shiftMappings, writeInlineMap, type InlineMap, type InsertsByLine, type RawSourceMap } from "./sourcemap.ts";
 import type { Site } from "./types.ts";
 
 export interface TransformOptions {
@@ -160,9 +160,6 @@ const NONE = 0;
 const PLAIN = 1;
 const GENERATOR = 2;
 
-const isFunctionLike = (n: TS.Node): boolean =>
-  ts.isFunctionLike(n) && !ts.isFunctionTypeNode(n) && !ts.isConstructorTypeNode(n);
-
 const isDirective = (s: TS.Statement): boolean => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression);
 
 const scriptKindOf = (file: string, compiled: boolean): TS.ScriptKind => {
@@ -191,9 +188,9 @@ interface Edit {
  * alone), or source as written, TypeScript included (labels come from the file's own lines).
  * No inserted text contains a newline, so line numbers never move.
  */
-export function plan(src: string, file: string, root: string, external?: RawSourceMap): Plan {
+export function plan(src: string, file: string, root: string, external?: RawSourceMap, preInline?: InlineMap | null): Plan {
   loadParser();
-  const inline = readInlineMap(src);
+  const inline = preInline === undefined ? readInlineMap(src) : preInline;
   const body = inline ? src.slice(0, inline.index) : src;
   const payload = inline?.payload ?? external;
   const map = payload ? new SourceMap(payload as unknown as SourceMapPayload) : null;
@@ -285,47 +282,86 @@ export function plan(src: string, file: string, root: string, external?: RawSour
     }
   };
 
-  const walk = (n: TS.Node, depth: number) => {
-    const kind = kindOf(n);
+  const SK = ts.SyntaxKind;
+  let depth = 0;
+  const walk = (n: TS.Node): void => {
+    const k = n.kind;
+    // Skip pure type-only / import subtrees that cannot contain executable functions, returns, or yields.
+    if (
+      k === SK.InterfaceDeclaration ||
+      k === SK.TypeAliasDeclaration ||
+      k === SK.ImportDeclaration ||
+      k === SK.TypeLiteral ||
+      k === SK.TypeReference ||
+      k === SK.FunctionType ||
+      k === SK.ConstructorType ||
+      k === SK.UnionType ||
+      k === SK.IntersectionType ||
+      k === SK.TupleType ||
+      k === SK.MappedType ||
+      k === SK.ConditionalType ||
+      k === SK.IndexedAccessType ||
+      k === SK.TypeQuery ||
+      k === SK.TypeOperator
+    ) {
+      return;
+    }
     let pushed = false;
-    if (kind === "fn" || kind === "arrow" || kind === "generator") {
-      const fn = n as WrappedFn;
-      const site = siteOf(fn);
-      fnStack.push(site === null ? NONE : kind === "generator" ? GENERATOR : PLAIN);
-      pushed = true;
-      if (!site) unmapped++;
-      else if (kind === "generator") wrapGenerator(fn, sites.push(site) - 1, depth);
-      else wrap(fn, kind, sites.push(site) - 1, depth);
-    } else {
-      if (kind) skipped[kind] = (skipped[kind] ?? 0) + 1;
-      if (isFunctionLike(n)) {
+    if (k === SK.FunctionDeclaration || k === SK.FunctionExpression || k === SK.MethodDeclaration || k === SK.ArrowFunction) {
+      const kind = kindOf(n);
+      if (kind === "fn" || kind === "arrow" || kind === "generator") {
+        const fn = n as WrappedFn;
+        const site = siteOf(fn);
+        fnStack.push(site === null ? NONE : kind === "generator" ? GENERATOR : PLAIN);
+        pushed = true;
+        if (!site) unmapped++;
+        else if (kind === "generator") wrapGenerator(fn, sites.push(site) - 1, depth);
+        else wrap(fn, kind, sites.push(site) - 1, depth);
+      } else {
+        if (kind) skipped[kind] = (skipped[kind] ?? 0) + 1;
         fnStack.push(NONE);
         pushed = true;
       }
+    } else if (k === SK.Constructor || k === SK.GetAccessor || k === SK.SetAccessor) {
+      const kind = kindOf(n);
+      if (kind) skipped[kind] = (skipped[kind] ?? 0) + 1;
+      fnStack.push(NONE);
+      pushed = true;
+    } else if (fnStack.length) {
+      const enclosing = fnStack[fnStack.length - 1]!;
+      if (enclosing) {
+        if (k === SK.ReturnStatement) {
+          const ret = n as TS.ReturnStatement;
+          if (ret.expression) {
+            // Compact code writes `return(x)` or `return"x"`: the wrapper must not join onto the keyword.
+            const at = ret.expression.getStart(sf);
+            add(at, /\s/.test(src[at - 1] ?? " ") ? "__t.rv(__tc,(" : " __t.rv(__tc,(", true, depth);
+            add(ret.expression.end, "))", false, depth);
+          }
+        } else if (enclosing === GENERATOR) {
+          if (k === SK.YieldExpression) {
+            const y = n as TS.YieldExpression;
+            // `yield x` becomes `__t.re(__tc,(yield __t.su(__tc,(x))))`; `yield* x` the same with `sd` for `su`.
+            add(y.getStart(sf), "__t.re(__tc,(", true, depth);
+            if (y.expression) {
+              add(y.expression.getStart(sf), y.asteriskToken ? " __t.sd(__tc,(" : " __t.su(__tc,(", true, depth);
+              add(y.end, "))))", false, depth);
+            } else add(y.end, " __t.su(__tc)))", false, depth);
+          } else if (k === SK.CatchClause) {
+            // A generator resumed with `throw()` or `return()` lands in a catch or finally block, not after its yield.
+            add((n as TS.CatchClause).block.getStart(sf) + 1, "__t.re(__tc);", true, depth);
+          } else if (k === SK.TryStatement && (n as TS.TryStatement).finallyBlock) {
+            add((n as TS.TryStatement).finallyBlock!.getStart(sf) + 1, "__t.re(__tc);", true, depth);
+          }
+        }
+      }
     }
-    if (ts.isYieldExpression(n) && fnStack.at(-1) === GENERATOR) {
-      // `yield x` becomes `__t.re(__tc,(yield __t.su(__tc,(x))))`; `yield* x` the same with `sd` for `su`.
-      add(n.getStart(sf), "__t.re(__tc,(", true, depth);
-      if (n.expression) {
-        add(n.expression.getStart(sf), n.asteriskToken ? " __t.sd(__tc,(" : " __t.su(__tc,(", true, depth);
-        add(n.end, "))))", false, depth);
-      } else add(n.end, " __t.su(__tc)))", false, depth);
-    }
-    if (fnStack.at(-1) === GENERATOR) {
-      // A generator resumed with `throw()` or `return()` lands in a catch or finally block, not after its yield.
-      if (ts.isCatchClause(n)) add(n.block.getStart(sf) + 1, "__t.re(__tc);", true, depth);
-      if (ts.isTryStatement(n) && n.finallyBlock) add(n.finallyBlock.getStart(sf) + 1, "__t.re(__tc);", true, depth);
-    }
-    if (ts.isReturnStatement(n) && n.expression && fnStack.at(-1)) {
-      // Compact code writes `return(x)` or `return"x"`: the wrapper must not join onto the keyword.
-      const at = n.expression.getStart(sf);
-      add(at, /\s/.test(src[at - 1] ?? " ") ? "__t.rv(__tc,(" : " __t.rv(__tc,(", true, depth);
-      add(n.expression.end, "))", false, depth);
-    }
-    ts.forEachChild(n, (c) => walk(c, depth + 1));
+    depth++;
+    ts.forEachChild(n, walk);
+    depth--;
     if (pushed) fnStack.pop();
   };
-  walk(sf, 0);
+  walk(sf);
 
   // At one position: closers before openers; outer openers first, inner closers first.
   edits.sort((a, b) => a.pos - b.pos || (a.pre === b.pre ? (a.pre ? a.depth - b.depth : b.depth - a.depth) : a.pre ? 1 : -1));
@@ -344,9 +380,9 @@ export function plan(src: string, file: string, root: string, external?: RawSour
  * Rewrites `src` by a plan made for exactly this text. `plan.sites[i]` gets id `firstId + i`.
  * If `src` carries an inline source map, its columns are moved to match the insertions.
  */
-export function apply(src: string, { edits }: Plan, firstId: number): string {
+export function apply(src: string, { edits }: Plan, firstId: number, preInline?: InlineMap | null): string {
   if (!edits.length) return src;
-  const inline = readInlineMap(src);
+  const inline = preInline === undefined ? readInlineMap(src) : preInline;
   const body = inline ? src.slice(0, inline.index) : src;
   let code = "";
   let last = 0;
@@ -368,6 +404,7 @@ export function apply(src: string, { edits }: Plan, firstId: number): string {
 
 /** plan() then apply(), for callers that do not cache. */
 export function transform(src: string, file: string, options: TransformOptions): TransformResult {
-  const p = plan(src, file, options.root);
-  return { code: apply(src, p, options.firstId), sites: p.sites, skipped: p.skipped, unmapped: p.unmapped };
+  const inline = readInlineMap(src);
+  const p = plan(src, file, options.root, undefined, inline);
+  return { code: apply(src, p, options.firstId, inline), sites: p.sites, skipped: p.skipped, unmapped: p.unmapped };
 }

@@ -74,24 +74,17 @@ const list = (v: object, length: number, depth: number, limits: Limits): string 
   return `[${items.join(", ")}${length > items.length ? `, …+${length - items.length}` : ""}]`;
 };
 
-/**
- * Whether a field of a class instance says nothing about what happened: one named as private
- * (`_events`, `_readableState`), one holding a function (a method or a listener), or one never set.
- * A database client is mostly these.
- */
-const plumbing = (o: object, key: string): boolean => {
-  if (key.startsWith("_")) return true;
-  const desc = Object.getOwnPropertyDescriptor(o, key);
-  return !!desc && "value" in desc && (desc.value === undefined || typeof desc.value === "function");
-};
-
 /** `instance`: the fields of a class instance, of which only those that carry data are shown; the rest are counted in `…+N`. */
 const fields = (o: object, depth: number, limits: Limits, instance = false): string => {
   const keys = Object.keys(o);
   const shown: string[] = [];
   for (let i = 0; i < keys.length && shown.length < limits.keys && limits.left > 0; i++) {
-    if (instance && plumbing(o, keys[i]!)) continue;
-    shown.push(`${keys[i]}:${item(o, keys[i]!, depth - 1, limits)}`);
+    const key = keys[i]!;
+    if (instance && key.startsWith("_")) continue;
+    const desc = Object.getOwnPropertyDescriptor(o, key);
+    if (instance && desc && "value" in desc && (desc.value === undefined || typeof desc.value === "function")) continue;
+    const value = !desc ? "<empty>" : "value" in desc ? render(desc.value, depth - 1, limits) : "<getter>";
+    shown.push(`${key}:${value}`);
   }
   return `{${shown.join(", ")}${keys.length > shown.length ? `${shown.length ? ", " : ""}…+${keys.length - shown.length}` : ""}}`;
 };
@@ -114,6 +107,19 @@ const entries = (o: object, size: number, isMap: boolean, depth: number, limits:
 
 /** Short, single-line description of any value. */
 export function preview(v: unknown, depth = 2): string {
+  if (v === null) return "null";
+  switch (typeof v) {
+    case "string":
+      return JSON.stringify(v.length > SHORT.string ? `${v.slice(0, SHORT.string)}…` : v);
+    case "number":
+    case "boolean":
+    case "undefined":
+      return String(v);
+    case "bigint":
+      return `${v}n`;
+    case "symbol":
+      return symbolToString.call(v);
+  }
   return render(v, depth, { ...SHORT, left: Infinity });
 }
 
@@ -151,8 +157,11 @@ function describe(v: unknown, depth: number, limits: Limits): string {
   }
   const o = v as object;
   if (types.isProxy(o)) return "Proxy";
-  if (types.isNativeError(o)) return `${str(dataProp(o, "name"), "Error")}: ${str(dataProp(o, "message"), "")}`;
-  if (types.isPromise(o)) return "Promise";
+  const isArr = Array.isArray(o);
+  if (!isArr) {
+    if (types.isNativeError(o)) return `${str(dataProp(o, "name"), "Error")}: ${str(dataProp(o, "message"), "")}`;
+    if (types.isPromise(o)) return "Promise";
+  }
   if (limits.trace !== undefined && depth > 0) {
     const first = firstShown.get(o);
     if (first === undefined) firstShown.set(o, limits.trace);
@@ -162,6 +171,16 @@ function describe(v: unknown, depth: number, limits: Limits): string {
     if (limits.seen.has(o)) return describe(o, 0, limits);
     limits.seen.add(o);
   }
+  if (isArr) return list(o, o.length, depth, limits);
+  const proto = Object.getPrototypeOf(o) as object | null;
+  if (proto === Object.prototype || proto === null) {
+    if (proto === Object.prototype && types.isArgumentsObject(o)) {
+      const length = dataProp(o, "length");
+      return list(o, typeof length === "number" ? length : 0, depth, limits);
+    }
+    if (depth === 0) return "{…}";
+    return fields(o, depth, limits);
+  }
   if (types.isMap(o)) {
     const size = mapSize.call(o) as number;
     return `Map(${size})${limits.inside && depth > 0 ? entries(o, size, true, depth, limits) : ""}`;
@@ -170,25 +189,15 @@ function describe(v: unknown, depth: number, limits: Limits): string {
     const size = setSize.call(o) as number;
     return `Set(${size})${limits.inside && depth > 0 ? entries(o, size, false, depth, limits) : ""}`;
   }
-  if (Array.isArray(o)) return list(o, o.length, depth, limits);
-  if (types.isArgumentsObject(o)) {
-    const length = dataProp(o, "length");
-    return list(o, typeof length === "number" ? length : 0, depth, limits);
-  }
   if (types.isTypedArray(o)) return `${typedTag.call(o)}(${typedLength.call(o)})`;
-  const proto = Object.getPrototypeOf(o) as object | null;
-  if (proto !== Object.prototype && proto !== null) {
-    const ctor = types.isProxy(proto) ? undefined : Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
-    const name = typeof ctor === "function" ? str(dataProp(ctor, "name"), "Object") : "Object";
-    if (!limits.inside || depth === 0) return `${name}{…}`;
-    // The instance asked about is shown whole. One held inside it (a client's connection) shows its
-    // fields and one level into them; one inside that (the connection's socket) its plain fields only.
-    const within = limits.within ?? 0;
-    limits.within = within + 1;
-    const out = `${name}${fields(o, within === 0 ? depth : Math.min(depth, within === 1 ? 2 : 1), limits, true)}`;
-    limits.within = within;
-    return out;
-  }
-  if (depth === 0) return "{…}";
-  return fields(o, depth, limits);
+  const ctor = types.isProxy(proto) ? undefined : Object.getOwnPropertyDescriptor(proto, "constructor")?.value;
+  const name = typeof ctor === "function" ? str(dataProp(ctor, "name"), "Object") : "Object";
+  if (!limits.inside || depth === 0) return `${name}{…}`;
+  // The instance asked about is shown whole. One held inside it (a client's connection) shows its
+  // fields and one level into them; one inside that (the connection's socket) its plain fields only.
+  const within = limits.within ?? 0;
+  limits.within = within + 1;
+  const out = `${name}${fields(o, within === 0 ? depth : Math.min(depth, within === 1 ? 2 : 1), limits, true)}`;
+  limits.within = within;
+  return out;
 }

@@ -51,8 +51,10 @@ function splitArgs(s: string): string[] {
 const OPAQUE = /^(?:[A-Za-z_$][\w$]*\{…\}|ƒ [^\s(]+|Promise)$/;
 /** Arguments for a compact line: `…` when every one is opaque, otherwise as recorded. */
 const compactArgs = (args: string): string => {
-  const parts = splitArgs(inner(args));
-  return parts.length && parts.every((part) => OPAQUE.test(part)) ? "…" : inner(args);
+  const s = inner(args);
+  if (!s || (!s.includes("{…}") && !s.includes("ƒ ") && !s.includes("Promise"))) return s;
+  const parts = splitArgs(s);
+  return parts.length && parts.every((part) => OPAQUE.test(part)) ? "…" : s;
 };
 /** Characters of a call's arguments shown where it sits inside a chain. */
 const CHAIN_ARGS = 70;
@@ -113,12 +115,6 @@ const chainOf = (n: TraceNode): string | null => {
     key += `${c.fn.file}:${c.fn.line}\n`;
   }
   return key;
-};
-const sameRun = (a: TraceNode, b: TraceNode): boolean => {
-  if (sameLeaf(a, b)) return true;
-  if (!a.children.length || !b.children.length) return false;
-  const chain = chainOf(a);
-  return chain !== null && chain === chainOf(b);
 };
 const lastOf = (n: TraceNode): TraceNode => {
   while (n.children.length) n = n.children[n.children.length - 1]!;
@@ -196,8 +192,13 @@ function printCompact(n: TraceNode, indent: number, p: Printer): void {
   const kids = n.children;
   for (let i = 0; i < kids.length; ) {
     const first = kids[i]!;
+    const firstChain = first.children.length ? chainOf(first) : null;
     let j = i + 1;
-    while (j < kids.length && sameRun(first, kids[j]!)) j++;
+    while (j < kids.length) {
+      const next = kids[j]!;
+      if (firstChain !== null ? !next.children.length || chainOf(next) !== firstChain : !sameLeaf(first, next)) break;
+      j++;
+    }
     if (j - i > 2) {
       const lastKid = kids[j - 1]!;
       const range = p.handles ? `${handle(first)}–${handle(lastOf(lastKid))} ` : "";

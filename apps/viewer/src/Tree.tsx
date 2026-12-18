@@ -22,7 +22,12 @@ const MARKS = 2000
 /** `file:line`; empty for the startup root, which is not a function in a file. */
 const place = (fn: { file: string; line: number }) => (fn.file ? `${fn.file}:${fn.line}` : '')
 const inner = (s: string) => (s.startsWith('[') ? s.slice(1, -1) : s)
-const span = (n: TraceNode): number => n.children.reduce((end, c) => Math.max(end, span(c)), n.t + n.dur)
+const span = (n: TraceNode): number => {
+  let end = n.t + n.dur
+  for (const e of n.edges ?? []) end = Math.max(end, e.tEnd ?? e.tHeaders ?? e.t0)
+  for (const c of n.children) end = Math.max(end, span(c))
+  return end
+}
 const named = (fn: { name: string; file: string; line: number }, query: string) => query !== '' && `${fn.name} ${fn.file}:${fn.line}`.toLowerCase().includes(query)
 const sample = (x: { args: string; ret: string }) => `(${inner(x.args)})${x.ret === 'undefined' ? '' : ` → ${x.ret}`}`
 const ms = (n: number) => `${+n.toFixed(2)}ms`

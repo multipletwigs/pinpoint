@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -19,6 +19,8 @@ export interface ViewOptions {
   open: boolean;
   /** A trace number to open the page at. */
   trace?: number;
+  /** Services (apps) to filter the trace list to when opening the page. */
+  apps?: string[];
 }
 
 /** One checkout with a trace file: a git worktree, or the directory `pinpoint view` was run in. */
@@ -50,20 +52,33 @@ const RESERVED = new Set(["api", "assets"]);
 /** How often, at most, git is asked again which worktrees exist. */
 const DISCOVER_MS = 3000;
 
-/** The worktrees of the repository `cwd` is in, as git lists them. Empty outside a repository. */
-function gitWorktrees(cwd: string): { dir: string; branch?: string }[] {
-  let listing: string;
-  try {
-    listing = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
-  } catch {
-    return [];
-  }
+/** Parses `git worktree list --porcelain` output. */
+function parseWorktrees(listing: string): { dir: string; branch?: string }[] {
   const found: { dir: string; branch?: string }[] = [];
   for (const line of listing.split("\n")) {
     if (line.startsWith("worktree ")) found.push({ dir: line.slice(9) });
     else if (line.startsWith("branch ") && found.length) found.at(-1)!.branch = line.slice(7).replace(/^refs\/heads\//, "");
   }
   return found;
+}
+
+/** The worktrees of the repository `cwd` is in, as git lists them. Empty outside a repository. */
+function gitWorktrees(cwd: string): { dir: string; branch?: string }[] {
+  try {
+    const listing = execFileSync("git", ["worktree", "list", "--porcelain"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5000 });
+    return parseWorktrees(listing);
+  } catch {
+    return [];
+  }
+}
+
+/** Async version of `gitWorktrees` so live `/api/` polls never block the event loop on git. */
+function gitWorktreesAsync(cwd: string): Promise<{ dir: string; branch?: string }[]> {
+  return new Promise((resolve) => {
+    execFile("git", ["worktree", "list", "--porcelain"], { cwd, encoding: "utf8", timeout: 5000 }, (err, stdout) => {
+      resolve(err ? [] : parseWorktrees(stdout));
+    });
+  });
 }
 
 /** The trace file `pinpoint` reads by default when run in `dir`, if that can be worked out. */
@@ -90,7 +105,10 @@ interface Joining {
  */
 export async function viewTraces(options: ViewOptions): Promise<void> {
   const cwd = process.cwd();
-  const query = options.trace === undefined ? "" : `?trace=${options.trace}`;
+  const queryParts: string[] = [];
+  if (options.trace !== undefined) queryParts.push(`trace=${options.trace}`);
+  if (options.apps?.length) queryParts.push(`app=${options.apps.map(encodeURIComponent).join(",")}`);
+  const query = queryParts.length ? `?${queryParts.join("&")}` : "";
   const address = (port: number, slug: string): string => `http://localhost:${port}/${encodeURIComponent(slug)}/${query}`;
 
   // A viewer already on the port takes this worktree too, so every worktree is one address apart.
@@ -132,23 +150,31 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
   /** Directories `pinpoint view` was run in; git is asked about each one's repository. */
   const origins: string[] = [];
   let discovered = 0;
+  let discovering = false;
+  const applyWorktrees = (origin: string, all: { dir: string; branch?: string }[]): void => {
+    const mine = all.filter((w) => origin === w.dir || origin.startsWith(w.dir + path.sep)).sort((a, b) => b.dir.length - a.dir.length)[0];
+    if (!mine) return;
+    const inside = path.relative(mine.dir, origin);
+    for (const w of all) {
+      const file = defaultFileIn(path.join(w.dir, inside));
+      if (file && existsSync(file)) add(w.dir, file, false, w.branch);
+    }
+  };
   /**
    * Adds the worktrees that have a trace file. `cwd` may be a directory inside a worktree (an
    * app in a monorepo): the same directory is looked at in each of the others.
    */
-  const discover = (): void => {
-    if (Date.now() - discovered < DISCOVER_MS) return;
+  const discoverSync = (): void => {
     discovered = Date.now();
-    for (const origin of origins) {
-      const all = gitWorktrees(origin);
-      const mine = all.filter((w) => origin === w.dir || origin.startsWith(w.dir + path.sep)).sort((a, b) => b.dir.length - a.dir.length)[0];
-      if (!mine) continue;
-      const inside = path.relative(mine.dir, origin);
-      for (const w of all) {
-        const file = defaultFileIn(path.join(w.dir, inside));
-        if (file && existsSync(file)) add(w.dir, file, false, w.branch);
-      }
-    }
+    for (const origin of origins) applyWorktrees(origin, gitWorktrees(origin));
+  };
+  const discover = (): void => {
+    if (discovering || Date.now() - discovered < DISCOVER_MS) return;
+    discovering = true;
+    discovered = Date.now();
+    void Promise.all(origins.map((origin) => gitWorktreesAsync(origin).then((all) => applyWorktrees(origin, all)))).finally(() => {
+      discovering = false;
+    });
   };
   const join = (from: Joining): Worktree => {
     const all = gitWorktrees(from.cwd);
@@ -157,7 +183,7 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
     return add(mine?.dir ?? from.cwd, from.file, from.explicit, mine?.branch);
   };
   const first = join({ cwd, file: options.file, explicit: options.explicit });
-  discover();
+  discoverSync();
 
   const open = new Map<Worktree, { traces?: OpenTraceFile; generation: number }>();
   /** The worktree's trace file, with what was appended since it was last asked for. */
@@ -192,7 +218,7 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
     const { paused } = readControl(worktree.file);
     let named: string[] = [];
     try {
-      named = Object.keys(findProject(path.dirname(worktree.file))?.apps ?? {});
+      named = Object.keys((findProject(path.dirname(worktree.file)) ?? findProject(worktree.dir))?.apps ?? {});
     } catch {
       // A pinpoint.json that cannot be read names no apps.
     }

@@ -273,7 +273,7 @@ function sync(): void {
       ? `<span class="vok">Copied. Paste it into your agent.</span>`
       : copied === "failed"
         ? `<span class="err">The browser did not allow copying. Select the message below and copy it by hand.</span>`
-        : "Enter copies the question with what was recorded and the commands to read more.";
+        : "Enter copies the question with the trace reference and command for your agent.";
 
   detail.hidden = !shown.length;
   detail.classList.toggle("open", detailOpen);

@@ -241,13 +241,21 @@ function view(argv: string[]): void {
   if (rest.length > 1) fail(`unexpected argument ${rest[1]}`);
   const port = wholeNumber("--port", flags.port, 1);
   if (port !== undefined && port > 65535) fail("--port must be 65535 or less");
+  const apps = flags.app === undefined ? undefined : [...new Set(flags.app.split(",").map((s) => s.trim()).filter(Boolean))];
+  if (flags.app !== undefined && !apps?.length) fail("--app needs at least one app name");
   let trace: number | undefined;
   if (rest[0] !== undefined) {
     const file = load(flags.file, true);
-    const index = selectTraces(file, rest[0], flags.app).at(-1);
-    if (index === undefined) fail(file.count ? `no trace matches "${rest[0]}" (there are ${file.count}; see "pinpoint list")` : "no traces recorded yet");
+    let index: number | undefined;
+    if (apps?.length) {
+      for (const app of apps) {
+        const last = selectTraces(file, rest[0], app).at(-1);
+        if (last !== undefined && (index === undefined || last > index)) index = last;
+      }
+    } else index = selectTraces(file, rest[0]).at(-1);
+    if (index === undefined) fail(file.count ? `no trace matches "${rest[0]}"${apps?.length ? ` for app ${apps.join(", ")}` : ""} (there are ${file.count}; see "pinpoint list")` : "no traces recorded yet");
     trace = index! + 1;
-  } else if (flags.app !== undefined) fail("--app goes with a trace to open: pinpoint view <trace> --app <name>");
+  }
   viewTraces({
     file: path.resolve(flags.file ?? defaultFile()),
     // An agent the page's commands are pasted to has neither this command's --file nor this shell's PINPOINT_OUT.
@@ -256,6 +264,7 @@ function view(argv: string[]): void {
     fixed: port !== undefined,
     open: flags["no-open"] === undefined,
     trace,
+    apps,
   }).catch((error: Error) => fail(error.message));
 }
 

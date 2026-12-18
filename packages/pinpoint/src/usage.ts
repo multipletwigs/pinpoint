@@ -170,12 +170,13 @@ const SECTIONS: Record<string, string> = {
     Prints a few lines to paste into AGENTS.md, CLAUDE.md or a system prompt. An agent that
     is not told a project is recorded reads the code and guesses; these lines tell it to look
     at the trace first, and how.`,
-  view: `pinpoint view [<trace>] [--port <n>] [--no-open]
+  view: `pinpoint view [<trace>] [--app <name>[,<name>...]] [--port <n>] [--no-open]
     Serves a page on this machine that lists the traces, new ones as they are written, and
     shows each as a tree. It is for a person to look through; it runs until stopped, so an
     agent reads with the commands above. Picking a trace or a call there and typing a question
-    copies a message for an agent: the question, what was recorded, and the "pinpoint show"
-    and "pinpoint call" commands that read the rest.
+    copies a short message for an agent with the trace number, call handles and the
+    "pinpoint show" / "pinpoint call" command to inspect it.
+    --app    filter the trace list to one or more services (comma-separated)
     Each git worktree with a trace file has its own address, http://localhost:4747/<worktree>/.
     Run in another directory while a viewer is up, it adds that directory's traces to it.`,
 };
@@ -212,7 +213,7 @@ const SETUP = `Setup and registering apps (pinpoint.json)
     recorded. Every other process loads the recorder and does nothing.
   - Two apps sharing a directory (e.g. api and worker) are told apart by "script" (Node.js)
     or by setting PINPOINT_APP=<name> when starting a Go or standalone process.
-  - Filter any command to one app with --app <name> (list, show, call, find, top, detail, pause).
+  - Filter commands by app with --app <name> (list, show, call, find, top, detail, view).
 
   Wiring into your project:
   - Put "pinpoint run" in front of your dev script, and keep a plain fallback:

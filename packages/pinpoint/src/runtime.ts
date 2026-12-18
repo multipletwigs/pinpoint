@@ -80,6 +80,8 @@ const FIBER_RUN = 4096;
 const ROOT_CLOSED = 8192;
 /** On a root: a fiber's loop ran inside this trace and its work went to the fiber's own trace. */
 const FERRY = 16384;
+/** On a root: this trace has already been flushed (replaces an unbounded Set). */
+const FLUSHED = 32768;
 
 interface RootInfo {
   wall: number;
@@ -228,9 +230,9 @@ export function createRuntime(
   let cur = 0;
   let inbound: InboundHandle | null = null;
   let inRecorder = false;
-  const flushedRoots = new Set<number>();
   const edgesOf = new Map<number, Edge[]>();
   const rootInfo = new Map<number, RootInfo>();
+  const isFlushed = (root: number): boolean => seq - root >= cap || (flagsOf[root & mask]! & FLUSHED) !== 0;
 
   let startupOpen = startupSite >= 0;
   const loaded = now();
@@ -298,7 +300,7 @@ export function createRuntime(
     if (!request.held) return;
     request.held = undefined;
     const root = request.root!;
-    if (flushedRoots.has(root) || seq - root >= cap) return;
+    if (isFlushed(root)) return;
     if (request.standIn) done(root);
     else settle(root);
   }
@@ -451,7 +453,7 @@ export function createRuntime(
   /** Whether `root`'s trace takes no more work under its suspended generators. */
   const isOver = (root: number): boolean => {
     const r = root & mask;
-    if (seq - root >= cap || flushedRoots.has(root)) return true;
+    if (isFlushed(root)) return true;
     // A call of that trace is running right now, on the stack: the trace is plainly not over.
     if (cur !== 0 && rootOf[cur & mask] === root) return false;
     return (flagsOf[r]! & ROOT_CLOSED) !== 0 || (pendingOf[r] === 0 && clock - t0Of[r]! > TRACE_MAX_MS);
@@ -655,8 +657,8 @@ export function createRuntime(
       const fiber = fiberNow();
       if (fiber) fiberIdNow = fiberId(fiber);
     }
-    if (cur !== 0 && inbound === null && fiberIdOf[cur & mask] === fiberIdNow && !flushedRoots.has(rootOf[cur & mask]!)) return open(site, args, cur, true);
-    let parent = inbound && !inbound.root ? 0 : currentCall();
+    if (cur !== 0 && seq - cur < cap && inbound === null && fiberIdOf[cur & mask] === fiberIdNow && !isFlushed(rootOf[cur & mask]!)) return open(site, args, cur, true);
+    let parent = inbound && !inbound.root && !inbound.done ? 0 : currentCall();
     if (parent) {
       // A timer, cron tick or event listener carries the async context of the code that set it
       // up. When that code's trace is already written (or its slot has been reused), the call
@@ -666,19 +668,20 @@ export function createRuntime(
       else if ((flagsOf[ps]! & (GEN | DONE | RUNNING)) === GEN) {
         // Under a suspended generator: in its trace, or when that is over, in a new one it carries on in.
         if (standIn(heldOf[ps]!) !== parent || isOver(rootOf[ps]!)) parent = moveOn(parent, 0);
-      } else if (flushedRoots.has(rootOf[ps]!) || (parent !== cur && flagsOf[rootOf[ps]! & mask]! & ROOT_CLOSED && fibersSeen && fiberNow())) {
+      } else if (isFlushed(rootOf[ps]!) || (parent !== cur && flagsOf[rootOf[ps]! & mask]! & ROOT_CLOSED && fibersSeen && fiberNow())) {
         // Also for a fiber's callback that only inherited the context of a trace that has closed
         // (startup, a request that was answered): a fiber outlives those, and this is new work.
         parent = 0;
         stats.late++;
       }
     }
-    if (!parent && !inbound) {
-      // Code the framework started later in a request, outside any recorded call.
-      const request = requestContext.getStore();
+    if (!parent) {
+      // Code the framework started in a request, outside any recorded call (either later in the
+      // request, or a subsequent top-level call in the same tick after an earlier one returned).
+      const request = inbound ?? requestContext.getStore();
       if (request && !request.done) {
-        if (request.root && !flushedRoots.has(request.root) && seq - request.root < cap) parent = request.root;
-        else if (requestSite >= 0) parent = openRequest(request);
+        if (request.root && !isFlushed(request.root)) parent = request.root;
+        else if (!inbound && requestSite >= 0) parent = openRequest(request);
       }
     }
     if (startupOpen && !parent) {
@@ -728,12 +731,13 @@ export function createRuntime(
       suspOf[s] = 0;
       prevInTraceOf[s] = 0;
       stats.roots++;
-      rootInfo.set(id, { wall: Date.now(), inbound: inbound?.info });
-      if (inbound) {
-        inbound.root = id;
-        if (!inbound.held) {
+      const activeInbound = inbound && !inbound.done && !inbound.root ? inbound : undefined;
+      rootInfo.set(id, { wall: Date.now(), inbound: activeInbound?.info });
+      if (activeInbound) {
+        activeInbound.root = id;
+        if (!activeInbound.held) {
           pendingOf[s] = 1;
-          hold(inbound);
+          hold(activeInbound);
         }
       }
     }
@@ -747,6 +751,7 @@ export function createRuntime(
   }
 
   function done(id: number): void {
+    if (seq - id >= cap) return;
     const s = id & mask;
     t1Of[s] = now();
     flagsOf[s]! |= DONE;
@@ -758,7 +763,7 @@ export function createRuntime(
    * wait. Returns the time if that left nothing running, else 0.
    */
   function settle(root: number): number {
-    if (--pendingOf[root & mask]! > 0 || flushedRoots.has(root)) return 0;
+    if (isFlushed(root) || --pendingOf[root & mask]! > 0) return 0;
     const info = rootInfo.get(root);
     if (!info) return 0;
     // One timer per quiet spell, which checks how long it has really been quiet when it fires:
@@ -773,7 +778,7 @@ export function createRuntime(
   function wait(root: number, info: RootInfo, delay: number): void {
     info.timer = setTimeout(() => {
       info.timer = undefined;
-      if (pendingOf[root & mask] !== 0 || flushedRoots.has(root)) return;
+      if (isFlushed(root) || pendingOf[root & mask] !== 0) return;
       const left = quietFor(root) - (now() - info.quietAt!);
       if (left > 0.5) wait(root, info, left);
       else flush(root);
@@ -803,23 +808,52 @@ export function createRuntime(
     ex(id) {
       if (!id) return;
       const s = id & mask;
-      cur = prevOf[s]!;
-      if (flagsOf[s]! & SET_CONTEXT) context.enterWith(storeOf[s]!);
+      if (seq - id < cap) {
+        cur = prevOf[s]!;
+        if (flagsOf[s]! & SET_CONTEXT) context.enterWith(storeOf[s]!);
+      } else if (cur === id) cur = 0;
       done(id);
     },
-    ea(id) {
-      if (id) done(id);
+    ea(_id) {
+      // Async calls settle via the returned promise in `ca` so unawaited `return promise`
+      // records the true resolved value, thrown error, and full duration.
     },
     ca(site, args, body) {
       const id = enter(site, args);
       if (!id) return body(0);
       const s = id & mask;
       flagsOf[s]! |= ASYNC;
+      let result: unknown;
       try {
-        return context.run(id, body, id);
+        result = context.run(id, body, id);
+      } catch (error) {
+        if (seq - id < cap && !(flagsOf[s]! & THREW)) {
+          flagsOf[s]! |= THREW;
+          valOf[s] = snap(error);
+        }
+        done(id);
+        throw error;
       } finally {
-        cur = prevOf[s]!;
+        cur = seq - id < cap ? prevOf[s]! : cur === id ? 0 : cur;
       }
+      if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+        (result as PromiseLike<unknown>).then(
+          (value) => {
+            if (seq - id < cap) {
+              if (!snapshotAtCall || valOf[s] === undefined || valOf[s] === "Promise") valOf[s] = snap(value);
+            }
+            done(id);
+          },
+          (error) => {
+            if (seq - id < cap && !(flagsOf[s]! & THREW)) {
+              flagsOf[s]! |= THREW;
+              valOf[s] = snap(error);
+            }
+            done(id);
+          },
+        );
+      } else done(id);
+      return result as ReturnType<typeof body>;
     },
     gn(site, args) {
       return startGenerator(site, args);
@@ -944,13 +978,19 @@ export function createRuntime(
     if (flags & HAS_HIDDEN) node.hiddenCalls = hiddenOf[s]!;
     if (!snapshotAtCall) {
       // Under a detail rule everything is opened, long-lived objects included.
+      // Primitives (other than strings > 80 chars) render identically in preview() and previewFull().
+      const mayDiffer = (v: unknown): boolean => (typeof v === "object" && v !== null) || (typeof v === "string" && v.length > 80);
       const trace = openAll ? undefined : root;
-      const args = previewFull(argsOf[s], trace);
-      const out = previewFull(valOf[s], trace);
-      const full: NonNullable<TraceNode["full"]> = {};
-      if (args !== node.args) full.args = args;
-      if (out !== (node.err ?? node.ret)) full.out = out;
-      if (full.args !== undefined || full.out !== undefined) node.full = full;
+      const argsVal = argsOf[s];
+      const outVal = valOf[s];
+      const args = mayDiffer(argsVal) ? previewFull(argsVal, trace) : node.args;
+      const out = mayDiffer(outVal) ? previewFull(outVal, trace) : (node.err ?? node.ret);
+      if (args !== node.args || out !== (node.err ?? node.ret)) {
+        const full: NonNullable<TraceNode["full"]> = {};
+        if (args !== node.args) full.args = args;
+        if (out !== (node.err ?? node.ret)) full.out = out;
+        node.full = full;
+      }
     }
     if (id !== root) {
       const ps = parentOf[s]! & mask;
@@ -1104,6 +1144,8 @@ export function createRuntime(
     }
     // Runs, oldest first: attach those whose parent was kept, merging by function.
     const groups = new Map<TraceNode, Map<number, Hidden>>();
+    // Defer previewing each group's newest sample until all runs for that function are merged.
+    const latest = new Map<Hidden, [args: unknown, val: unknown]>();
     // Runs whose parent was itself hidden are counted by function on the nearest kept call above.
     const inside = new Map<TraceNode, Map<number, Inside>>();
     const above = new Map<number, TraceNode>();
@@ -1130,25 +1172,29 @@ export function createRuntime(
       let bySite = groups.get(node);
       if (!bySite) groups.set(node, (bySite = new Map()));
       const group = bySite.get(site);
-      const newest = { args: text(runs[i + 6]), ret: text(runs[i + 7]) };
       if (group) {
         group.calls += count;
         group.ms += total;
-        group.last = newest;
+        latest.set(group, [runs[i + 6], runs[i + 7]]);
       } else {
         const first = { args: text(runs[i + 4]), ret: text(runs[i + 5]) };
-        const hidden: Hidden = { fn: sites[site]!, calls: count, ms: total, first, ...(count > 1 ? { last: newest } : {}) };
+        const hidden: Hidden = { fn: sites[site]!, calls: count, ms: total, first };
         bySite.set(site, hidden);
         (node.hidden ??= []).push(hidden);
+        if (count > 1) latest.set(hidden, [runs[i + 6], runs[i + 7]]);
       }
     }
+    for (const [hidden, [args, val]] of latest) hidden.last = { args: text(args), ret: text(val) };
     for (const bySite of groups.values()) for (const group of bySite.values()) group.ms = ms(group.ms);
     for (const [node, bySite] of inside) node.hiddenInside = [...bySite.values()].sort((a, b) => b.calls - a.calls).slice(0, INSIDE_MAX);
     let last = 0;
     let cut = 0;
     for (const node of nodes.values()) {
       last = Math.max(last, node.t + node.dur);
-      for (const e of node.edges ?? []) cut += (e.reqBody?.endsWith("…") ? 1 : 0) + (e.resBody?.endsWith("…") ? 1 : 0);
+      for (const e of node.edges ?? []) {
+        last = Math.max(last, e.tEnd ?? e.tHeaders ?? e.t0);
+        cut += (e.reqBody?.endsWith("…") ? 1 : 0) + (e.resBody?.endsWith("…") ? 1 : 0);
+      }
     }
     const detail = rule ? (rule.fn ? `full:${rule.fn}` : keepMs === -Infinity ? "full" : `min:${keepMs}ms`) : undefined;
     return {
@@ -1169,7 +1215,7 @@ export function createRuntime(
 
   function flush(root: number): void {
     const start = now();
-    flushedRoots.add(root);
+    if (seq - root < cap) flagsOf[root & mask]! |= FLUSHED;
     const line = guarded(() => {
       const record = build(root);
       return record ? JSON.stringify(record) : null;
@@ -1205,6 +1251,7 @@ export function createRuntime(
     endInbound(handle, status) {
       if (handle.done) return;
       handle.done = true;
+      if (inbound === handle) inbound = null;
       const info = handle.root ? rootInfo.get(handle.root) : undefined;
       if (info && status !== undefined) info.status = status;
       if (info && seq - handle.root! < cap) flagsOf[handle.root! & mask]! |= ROOT_CLOSED;

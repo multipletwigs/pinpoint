@@ -49,7 +49,32 @@ header > :not(.filter):not(.pick) + .pick { margin-left: auto; }
 .empty { background: var(--sheet); border: 1px solid var(--edge); box-shadow: var(--shadow); padding: 2rem 2.1rem; color: var(--item); }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: 17rem minmax(0, 1fr); background: var(--sheet); border: 1px solid var(--edge); box-shadow: var(--shadow); }
-nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 0.5rem; }
+nav { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.services { position: relative; flex: none; padding: 0.5rem 0.55rem; border-bottom: 1px solid var(--line); background: var(--box); }
+.servicebar { display: flex; align-items: stretch; gap: 0.3rem; }
+.servicebtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.4rem; padding: 0.28rem 0.55rem; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); font: 0.76rem/1.4 var(--sans); color: var(--item); text-align: left; }
+.servicebtn:hover { border-color: var(--dim); color: var(--fg); }
+.servicebtn.on { border-color: var(--fg); color: var(--fg); font-family: var(--mono); font-size: 0.74rem; }
+.servicebtn .funnel { flex: none; color: var(--dim); }
+.servicebtn.on .funnel { color: var(--fg); }
+.servicelabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.servicecount { flex: none; font: 0.68rem/1.4 var(--mono); color: var(--dim); background: var(--chip); border-radius: 4px; padding: 0 0.32rem; }
+.servicebtn.on .servicecount { background: var(--fg); color: var(--sheet); }
+.servicebtn .caret { flex: none; font-size: 0.7rem; color: var(--dim); }
+.serviceclear { flex: none; width: 1.7rem; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); color: var(--dim); font-size: 0.9rem; line-height: 1; }
+.serviceclear:hover { border-color: var(--dim); color: var(--fg); }
+.servicemenu { position: absolute; top: calc(100% - 0.15rem); left: 0.55rem; right: 0.55rem; z-index: 10; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 26px rgb(0 0 0 / 0.1), 0 2px 6px rgb(0 0 0 / 0.05); padding: 0.25rem; max-height: 16rem; overflow-y: auto; }
+.serviceopt { width: 100%; display: flex; align-items: center; gap: 0.45rem; padding: 0.32rem 0.45rem; border-radius: 4px; font: 0.75rem/1.45 var(--mono); color: var(--item); text-align: left; }
+.serviceopt:hover { background: var(--box); color: var(--fg); }
+.serviceopt.zero { color: var(--dim); }
+.serviceopt .check { flex: none; width: 0.9rem; height: 0.9rem; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 3px; font-size: 0.62rem; line-height: 1; color: var(--sheet); background: var(--sheet); }
+.serviceopt.on .check { background: var(--fg); border-color: var(--fg); }
+.serviceopt .optname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.serviceopt .optcount { flex: none; font-size: 0.68rem; color: var(--dim); }
+.servicediv { height: 1px; background: var(--line); margin: 0.2rem 0.25rem; }
+.traces { flex: 1; min-height: 0; overflow-y: auto; padding: 0.5rem; }
+.nofilter { padding: 0.75rem 0.6rem; font-size: 0.8rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.no-match { justify-content: center; align-items: center; padding: 2rem; font-size: 0.85rem; }
 .item { display: block; width: 100%; text-align: left; padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.8rem; line-height: 1.5; }
 .item:hover { color: var(--fg); }
 .item.on { background: var(--chip); }

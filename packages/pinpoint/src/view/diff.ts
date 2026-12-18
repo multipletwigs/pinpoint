@@ -22,21 +22,43 @@ const request = (e: Edge): string => `${e.rpc ? `${e.rpc} ` : ""}${e.method} ${e
 
 /** For each child of `a`, the child of `b` it lines up with: the longest run of the same functions in the same order. */
 function align(a: TraceNode[], b: TraceNode[]): Map<TraceNode, TraceNode> {
+  const pairs = new Map<TraceNode, TraceNode>();
+  if (!a.length || !b.length) return pairs;
   const ka = a.map((n) => key(n.fn));
   const kb = b.map((n) => key(n.fn));
-  const width = b.length + 1;
-  const longest = new Uint32Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      longest[i * width + j] = ka[i] === kb[j] ? longest[(i + 1) * width + j + 1]! + 1 : Math.max(longest[(i + 1) * width + j]!, longest[i * width + j + 1]!);
+  // Trim identical leading and trailing calls so matching or near-matching lists skip the O(N*M) DP table.
+  let prefix = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (prefix < minLen && ka[prefix] === kb[prefix]) {
+    pairs.set(a[prefix]!, b[prefix]!);
+    prefix++;
+  }
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > prefix && endB > prefix && ka[endA - 1] === kb[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const lenA = endA - prefix;
+  const lenB = endB - prefix;
+  if (lenA > 0 && lenB > 0) {
+    const width = lenB + 1;
+    const longest = new Uint32Array((lenA + 1) * width);
+    for (let i = lenA - 1; i >= 0; i--) {
+      for (let j = lenB - 1; j >= 0; j--) {
+        longest[i * width + j] =
+          ka[prefix + i] === kb[prefix + j]
+            ? longest[(i + 1) * width + j + 1]! + 1
+            : Math.max(longest[(i + 1) * width + j]!, longest[i * width + j + 1]!);
+      }
+    }
+    for (let i = 0, j = 0; i < lenA && j < lenB; ) {
+      if (ka[prefix + i] === kb[prefix + j]) pairs.set(a[prefix + i++]!, b[prefix + j++]!);
+      else if (longest[(i + 1) * width + j]! >= longest[i * width + j + 1]!) i++;
+      else j++;
     }
   }
-  const pairs = new Map<TraceNode, TraceNode>();
-  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
-    if (ka[i] === kb[j]) pairs.set(a[i++]!, b[j++]!);
-    else if (longest[(i + 1) * width + j]! >= longest[i * width + j + 1]!) i++;
-    else j++;
-  }
+  for (let i = endA, j = endB; i < a.length; i++, j++) pairs.set(a[i]!, b[j]!);
   return pairs;
 }
 
@@ -149,8 +171,20 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
       reported.add(k);
     }
     // Functions only counted (never written) on one side and absent on the other.
-    for (const h of x.hidden ?? []) if (!countY.has(key(h.fn)) && !x.children.some((c) => key(c.fn) === key(h.fn))) inside(`- ${place(h.fn)} ×${h.calls}  (A only, counted)`);
-    for (const h of y.hidden ?? []) if (!countX.has(key(h.fn)) && !y.children.some((c) => key(c.fn) === key(h.fn))) inside(`+ ${place(h.fn)} ×${h.calls}  (B only, counted)`);
+    if (x.hidden?.length) {
+      const childKeysX = new Set(x.children.map((c) => key(c.fn)));
+      for (const h of x.hidden) {
+        const k = key(h.fn);
+        if (!countY.has(k) && !childKeysX.has(k)) inside(`- ${place(h.fn)} ×${h.calls}  (A only, counted)`);
+      }
+    }
+    if (y.hidden?.length) {
+      const childKeysY = new Set(y.children.map((c) => key(c.fn)));
+      for (const h of y.hidden) {
+        const k = key(h.fn);
+        if (!countX.has(k) && !childKeysY.has(k)) inside(`+ ${place(h.fn)} ×${h.calls}  (B only, counted)`);
+      }
+    }
 
     for (const [cx, cy] of pairs) compare(cx, cy, depth + 1, start, end);
   })(a.tree, b.tree, 0, 0, Infinity);

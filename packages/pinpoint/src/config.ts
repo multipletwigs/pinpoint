@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { defaultCacheDir } from "./cache.ts";
 import { findProject, type App, type Project } from "./project.ts";
@@ -94,6 +94,15 @@ function commonDir(dirs: string[]): string {
   return common;
 }
 
+const real = (dir: string): string => {
+  const resolved = path.resolve(dir);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+};
+
 /**
  * Settings for this process. PINPOINT_* variables win over the nearest pinpoint.json, which wins
  * over the defaults.
@@ -101,10 +110,10 @@ function commonDir(dirs: string[]): string {
 export function readConfig(env: NodeJS.ProcessEnv = process.env, project: Project | undefined = findProject()): Config {
   const registered = project?.apps ? registeredApp(project.apps, env.PINPOINT_APP, process.cwd(), env.npm_lifecycle_event) : undefined;
   const roots = env.PINPOINT_ROOT
-    ? env.PINPOINT_ROOT.split(path.delimiter).filter(Boolean).map((dir) => path.resolve(dir))
+    ? env.PINPOINT_ROOT.split(path.delimiter).filter(Boolean).map(real)
     : registered
-      ? project!.apps![registered]!.dirs
-      : [path.resolve(project?.root ?? process.cwd())];
+      ? project!.apps![registered]!.dirs.map(real)
+      : [real(project?.root ?? process.cwd())];
   const root = commonDir(roots);
   const cache = env.PINPOINT_CACHE;
   return {
@@ -112,7 +121,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env, project: Projec
     app: env.PINPOINT_APP || registered || packageName(process.argv[1]),
     root,
     roots,
-    bundles: [registered ? project!.apps![registered]!.home : process.cwd()],
+    bundles: [real(registered ? project!.apps![registered]!.home : process.cwd())],
     out: path.resolve(env.PINPOINT_OUT ?? project?.out ?? "traces.jsonl"),
     quietMs: positiveInt("PINPOINT_QUIET_MS", env.PINPOINT_QUIET_MS, 30),
     snapshot: oneOf("PINPOINT_SNAPSHOT", env.PINPOINT_SNAPSHOT, ["ref", "call"], "ref"),

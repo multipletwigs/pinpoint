@@ -149,7 +149,7 @@ function Ask({ record, trace, calls, flag, dir, onWholeTrace }: { record: TraceR
         ) : copied === 'failed' ? (
           <span className="err">The browser did not allow copying. Show the message and copy it by hand.</span>
         ) : (
-          <span>Enter copies the question with what was recorded and the commands to read more.</span>
+          <span>Enter copies the question with the trace reference and command for your agent.</span>
         )}
         <button type="button" className="link" onClick={() => setPreview(!preview)} aria-expanded={preview}>
           {preview ? 'Hide the message' : 'Show the message'}
@@ -194,13 +194,139 @@ function Detail({ record, calls }: { record: TraceRecord; calls: number[] }) {
   )
 }
 
+/** Explicit filter button and multi-select dropdown for filtering the trace list by registered service. */
+function ServiceFilter({
+  services,
+  selected,
+  counts,
+  total,
+  onChange,
+}: {
+  services: string[]
+  selected: string[]
+  counts: Map<string, number>
+  total: number
+  onChange: (next: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const active = selected.length > 0
+  const label = !active ? 'Filter by service' : selected.length <= 2 ? selected.join(', ') : `${selected.length} services`
+  const matched = active ? selected.reduce((sum, name) => sum + (counts.get(name) ?? 0), 0) : total
+  const toggle = (name: string) => onChange(selected.includes(name) ? selected.filter((a) => a !== name) : [...selected, name])
+
+  return (
+    <div className="services" ref={rootRef}>
+      <div className="servicebar">
+        <button
+          type="button"
+          className={active ? 'servicebtn on' : 'servicebtn'}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((was) => !was)}>
+          <svg className="funnel" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2 3h12l-4.5 5.2v4.3l-3 1.5V8.2L2 3z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          </svg>
+          <span className="servicelabel">{label}</span>
+          <span className="servicecount">{matched}</span>
+          <span className="caret" aria-hidden="true">
+            {open ? '▴' : '▾'}
+          </span>
+        </button>
+        {active && (
+          <button
+            type="button"
+            className="serviceclear"
+            aria-label="Clear service filter"
+            title="Show all services"
+            onClick={() => {
+              onChange([])
+              setOpen(false)
+            }}>
+            ×
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="servicemenu" role="menu" aria-label="Filter traces by service">
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={!active}
+            className={!active ? 'serviceopt on' : 'serviceopt'}
+            onClick={() => {
+              onChange([])
+              setOpen(false)
+            }}>
+            <span className="check" aria-hidden="true">
+              {!active ? '✓' : ''}
+            </span>
+            <span className="optname">All services</span>
+            <span className="optcount">{total}</span>
+          </button>
+          <div className="servicediv" />
+          {services.map((name) => {
+            const on = selected.includes(name)
+            const n = counts.get(name) ?? 0
+            return (
+              <button
+                key={name}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={on}
+                className={`serviceopt${on ? ' on' : ''}${n === 0 && !on ? ' zero' : ''}`}
+                onClick={() => toggle(name)}>
+                <span className="check" aria-hidden="true">
+                  {on ? '✓' : ''}
+                </span>
+                <span className="optname">{name}</span>
+                <span className="optcount">{n}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const params = () => new URLSearchParams(location.search)
 /** `?call=2,5`: the calls picked, as handles. */
 const callsIn = (): number[] => (params().get('call') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= 1)
+/** `?app=api,worker`: the services the trace list is filtered to. */
+const appsIn = (): string[] => [...new Set((params().get('app') ?? '').split(',').map((s) => s.trim()).filter(Boolean))]
 const NONE: number[] = []
 const numberIn = (name: string): number | undefined => {
   const n = Number(params().get(name))
   return Number.isInteger(n) && n >= 1 ? n : undefined
+}
+/** The newest trace matching `apps`, or the newest trace overall when `apps` is empty. */
+const newestMatching = (headers: TraceHeader[], apps: string[]): number | null => {
+  if (!headers.length) return null
+  if (!apps.length) return headers.length - 1
+  const allowed = new Set(apps)
+  for (let i = headers.length - 1; i >= 0; i--) {
+    const app = headers[i]!.app
+    if (app && allowed.has(app)) return i
+  }
+  return null
 }
 
 export default function App() {
@@ -213,12 +339,18 @@ export default function App() {
   const [stopped, setStopped] = useState(false)
   const [worktrees, setWorktrees] = useState<Worktree[]>([])
   const [apps, setApps] = useState<AppState[]>([])
+  const [selectedApps, setSelectedApps] = useState<string[]>(appsIn)
   const [clearing, setClearing] = useState(false)
   const [query, setQuery] = useState('')
   const [shown, setShown] = useState(PAGE)
   // A file opened in the page, kept whole.
   const opened = useRef<TraceFile | null>(null)
   const have = useRef({ gen: -1, count: 0, live: false })
+  const headersRef = useRef<TraceHeader[]>([])
+  const selectedAppsRef = useRef(selectedApps)
+  useEffect(() => {
+    selectedAppsRef.current = selectedApps
+  }, [selectedApps])
 
   const select = useCallback((index: number | null) => {
     setSelected(index)
@@ -232,16 +364,20 @@ export default function App() {
       if (!headers.length) throw new Error('the file has no traces')
       opened.current = file
       have.current = { gen: have.current.gen + 1, count: headers.length, live: false }
+      headersRef.current = headers
       setSource({ name, flag: name, live: false, gen: have.current.gen, bytes: file.bytes, headers })
       const wanted = numberIn('trace')
-      setSelected(wanted !== undefined && wanted <= headers.length ? wanted - 1 : headers.length - 1)
+      setSelected(wanted !== undefined && wanted <= headers.length ? wanted - 1 : newestMatching(headers, selectedAppsRef.current))
       setError(null)
     } catch (e) {
       setError(`Could not read ${name}: ${e instanceof SyntaxError ? 'a line is not JSON' : (e as Error).message}`)
     }
   }
   const open = async (file: File | undefined) => {
-    if (file) load(file.name, await file.text())
+    if (!file) return
+    setSelectedApps([])
+    selectedAppsRef.current = []
+    load(file.name, await file.text())
   }
   const drop = (e: DragEvent) => {
     e.preventDefault()
@@ -277,14 +413,16 @@ export default function App() {
         setError((old) => (old?.startsWith('No worktree') ? null : old))
         setWorktrees((old) => (JSON.stringify(old) === JSON.stringify(listing.worktrees) ? old : listing.worktrees))
         setApps((old) => (JSON.stringify(old) === JSON.stringify(listing.apps) ? old : listing.apps))
-        setSource((old) => ({ name: listing.file, flag: listing.flag, dir: listing.dir, live: true, gen: listing.gen, bytes: listing.bytes, headers: replaced || !old ? listing.traces : listing.traces.length ? [...old.headers.slice(0, listing.from), ...listing.traces] : old.headers }))
+        const nextHeaders = replaced ? listing.traces : listing.traces.length ? [...headersRef.current.slice(0, listing.from), ...listing.traces] : headersRef.current
+        headersRef.current = nextHeaders
+        setSource({ name: listing.file, flag: listing.flag, dir: listing.dir, live: true, gen: listing.gen, bytes: listing.bytes, headers: nextHeaders })
         if (replaced) {
           // The first listing may be for a trace named in the address; after a clear the numbers mean something else.
           const wanted = firstListing ? numberIn('trace') : undefined
-          setSelected(wanted !== undefined && wanted <= listing.count ? wanted - 1 : listing.count ? listing.count - 1 : null)
+          setSelected(wanted !== undefined && wanted <= listing.count ? wanted - 1 : newestMatching(nextHeaders, selectedAppsRef.current))
           if (!firstListing) setPicked(NONE)
           setShown(PAGE)
-        } else setSelected((now) => now ?? (listing.count ? listing.count - 1 : null))
+        } else setSelected((now) => now ?? newestMatching(nextHeaders, selectedAppsRef.current))
       } catch {
         if (gone) return
         if (!have.current.live) {
@@ -333,11 +471,18 @@ export default function App() {
     return () => stop.abort()
   }, [selected, gen, live])
 
-  // Keep the address on what is shown, so a reload or a shared link opens the same trace and call.
+  // Keep the address on what is shown, so a reload or a shared link opens the same trace, calls and service filter.
   useEffect(() => {
-    if (!live || selected === null) return
-    history.replaceState(null, '', `?trace=${selected + 1}${picked.length ? `&call=${picked.join(',')}` : ''}`)
-  }, [live, selected, picked])
+    if (!live) return
+    const parts: string[] = []
+    if (selected !== null) {
+      parts.push(`trace=${selected + 1}`)
+      if (picked.length) parts.push(`call=${picked.join(',')}`)
+    }
+    if (selectedApps.length) parts.push(`app=${selectedApps.map(encodeURIComponent).join(',')}`)
+    const next = parts.length ? `?${parts.join('&')}` : location.pathname
+    if (next !== (location.search || location.pathname)) history.replaceState(null, '', next)
+  }, [live, selected, picked, selectedApps])
 
   const needle = query.trim().toLowerCase()
   // Every app there is to pause: those the server names, and those the traces on show came from.
@@ -346,6 +491,37 @@ export default function App() {
     for (const h of source?.headers ?? []) if (h.app) names.add(h.app)
     return [...names].sort().map((name) => ({ name, paused: apps.some((a) => a.name === name && a.paused) }))
   }, [apps, source?.headers])
+  const appCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const h of source?.headers ?? []) if (h.app) counts.set(h.app, (counts.get(h.app) ?? 0) + 1)
+    return counts
+  }, [source?.headers])
+  const filterApps = useMemo(() => {
+    const names = new Set(allApps.map((a) => a.name))
+    for (const name of selectedApps) names.add(name)
+    return [...names].sort()
+  }, [allApps, selectedApps])
+  const hasUntagged = useMemo(() => (source?.headers ?? []).some((h) => !h.app), [source?.headers])
+  const showServiceFilter = filterApps.length > 1 || selectedApps.length > 0 || (filterApps.length === 1 && hasUntagged)
+  const filtered = useMemo(() => {
+    const headers = source?.headers ?? []
+    if (!selectedApps.length) return headers.map((h, index) => ({ h, index }))
+    const allowed = new Set(selectedApps)
+    const out: { h: TraceHeader; index: number }[] = []
+    for (let index = 0; index < headers.length; index++) {
+      const h = headers[index]!
+      if (h.app && allowed.has(h.app)) out.push({ h, index })
+    }
+    return out
+  }, [source?.headers, selectedApps])
+  const applyServiceFilter = (next: string[]) => {
+    setSelectedApps(next)
+    setShown(PAGE)
+    if (!source) return
+    const allowed = new Set(next)
+    const keepsCurrent = selected !== null && (!next.length || (source.headers[selected]?.app !== undefined && allowed.has(source.headers[selected]!.app!)))
+    if (!keepsCurrent) select(newestMatching(source.headers, next))
+  }
   const setPaused = (app: string, paused: boolean) => {
     fetch(`${API}/apps`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ app, paused }) })
       .then((res) => (res.ok ? (res.json() as Promise<{ apps: AppState[] }>) : Promise.reject(new Error(`HTTP ${res.status}`))))
@@ -357,7 +533,7 @@ export default function App() {
   const shownCalls = useMemo(() => (current ? picked.filter((n) => n <= current.kept).sort((a, b) => a - b) : NONE), [current, picked])
   const header = source && selected !== null ? source.headers[selected] : undefined
   const count = source?.headers.length ?? 0
-  const first = Math.max(0, count - shown)
+  const first = Math.max(0, filtered.length - shown)
 
   return (
     <div className="app" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
@@ -423,29 +599,42 @@ export default function App() {
       {source && count > 0 && (
         <main>
           <nav>
-            {source.headers
-              .slice(first)
-              .map((h, i) => ({ h, index: first + i }))
-              .reverse()
-              .map(({ h, index }) => (
-                <button key={index} className={index === selected ? 'item on' : 'item'} onClick={() => select(index)}>
-                  <span className="name">
-                    <span className="where">{index + 1}</span> <span className={(h.status ?? 0) >= 400 ? 'err' : ''}>{describe(h)}</span>
-                  </span>
-                  <span className="where">
-                    {clock(h.wall)}
-                    {h.app && ` · ${h.app}`} · {h.kept ?? h.calls}/{h.calls} calls{h.ms !== undefined && ` · ${h.ms}ms`}
-                    {h.detail && ` · ${h.detail}`}
-                  </span>
-                </button>
-              ))}
-            {first > 0 && (
-              <button className="item older" onClick={() => setShown(shown + PAGE)}>
-                Show older traces ({first} more)
-              </button>
-            )}
+            {showServiceFilter && <ServiceFilter services={filterApps} selected={selectedApps} counts={appCounts} total={count} onChange={applyServiceFilter} />}
+            <div className="traces">
+              {filtered.length > 0 ? (
+                <>
+                  {filtered
+                    .slice(first)
+                    .reverse()
+                    .map(({ h, index }) => (
+                      <button key={index} className={index === selected ? 'item on' : 'item'} onClick={() => select(index)}>
+                        <span className="name">
+                          <span className="where">{index + 1}</span> <span className={(h.status ?? 0) >= 400 ? 'err' : ''}>{describe(h)}</span>
+                        </span>
+                        <span className="where">
+                          {clock(h.wall)}
+                          {h.app && ` · ${h.app}`} · {h.kept ?? h.calls}/{h.calls} calls{h.ms !== undefined && ` · ${h.ms}ms`}
+                          {h.detail && ` · ${h.detail}`}
+                        </span>
+                      </button>
+                    ))}
+                  {first > 0 && (
+                    <button className="item older" onClick={() => setShown(shown + PAGE)}>
+                      Show older traces ({first} more)
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="nofilter">
+                  <p className="where">No traces for {selectedApps.join(', ')}.</p>
+                  <button type="button" className="link" onClick={() => applyServiceFilter([])}>
+                    Show all traces
+                  </button>
+                </div>
+              )}
+            </div>
           </nav>
-          {header && selected !== null && (
+          {header && selected !== null ? (
             <section>
               <div className="head">
                 <h2>
@@ -468,6 +657,17 @@ export default function App() {
                 !error && <p className="where scroll">Reading the trace…</p>
               )}
             </section>
+          ) : (
+            selectedApps.length > 0 && (
+              <section className="no-match">
+                <p className="where">
+                  No traces for {selectedApps.join(', ')} yet.{' '}
+                  <button type="button" className="link" onClick={() => applyServiceFilter([])}>
+                    Show all traces
+                  </button>
+                </p>
+              </section>
+            )
           )}
         </main>
       )}
