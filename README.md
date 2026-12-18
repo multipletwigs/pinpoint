@@ -6,6 +6,14 @@ Site: https://pinpoint-orpin.vercel.app
 
 ## Live demo
 
+Try the guided checkout demo without cloning the repository. It records two requests, shows where their totals diverge, and verifies the fix.
+
+```sh
+npx usepinpoint demo
+```
+
+### Interactive print shop
+
 Run `pnpm install` once in this repo, then start the interactive print shop and Pinpoint viewer together.
 
 ```sh
@@ -66,6 +74,7 @@ No app files or `go.mod` change. Each request becomes one trace, and so does eac
 | --- | --- |
 | `pinpoint list` | What happened: one line per trace. |
 | `pinpoint show [<trace>]` | What a request did: its call tree. |
+| `pinpoint human [<trace>]` | Group calls into named spans for the terminal and browser viewer. Use `--expand all` to see the calls inside each span. |
 | `pinpoint call [<trace>] <n>` | What went in and out of call `#n`, in full. |
 | `pinpoint find <text>` | Where a value appears. |
 | `pinpoint top [<trace>]` | Where the calls went. |
