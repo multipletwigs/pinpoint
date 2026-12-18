@@ -4,8 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readControl, setPaused } from "./control.ts";
+import { clearHumanStore, getHumanView, readHumanMtime, readHumanStore } from "./human.ts";
 import { findProject } from "./project.ts";
 import { openTraces, type OpenTraceFile } from "./view/file.ts";
+import { traceKey } from "./view/human.ts";
 
 export interface ViewOptions {
   /** The trace file to show, as an absolute path. */
@@ -255,6 +257,7 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
         // What "pinpoint clear" does: the file goes, and the recorder starts a new one at its next trace.
         try {
           rmSync(worktree.file, { force: true });
+          clearHumanStore(worktree.file);
         } catch (error) {
           return json(res, 500, { error: `cannot clear ${worktree.file}: ${(error as Error).message}` });
         }
@@ -286,13 +289,30 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
           const from = same ? Math.min(Math.max(Number(url.searchParams.get("from")) || 0, 0), count) : 0;
           const headers = [];
           for (let i = from; i < count; i++) headers.push(traces!.header(i));
-          return json(res, 200, { file: path.relative(worktree.dir, worktree.file), flag: worktree.explicit ? worktree.file : "", dir: worktree.dir, gen: generation, from, count, bytes: traces?.bytes ?? 0, traces: headers, worktrees: listed(), apps: appsOf(worktree) });
+          const humanRev = readHumanMtime(worktree.file);
+          const humanSpans: Record<number, number> = {};
+          if (humanRev > 0 && traces) {
+            const store = readHumanStore(worktree.file);
+            if (Object.keys(store).length) {
+              for (let i = 0; i < count; i++) {
+                const view = store[traceKey(traces.header(i))];
+                if (view) humanSpans[i] = view.spans.length;
+              }
+            }
+          }
+          return json(res, 200, { file: path.relative(worktree.dir, worktree.file), flag: worktree.explicit ? worktree.file : "", dir: worktree.dir, gen: generation, from, count, bytes: traces?.bytes ?? 0, traces: headers, worktrees: listed(), apps: appsOf(worktree), humanRev, humanSpans });
         }
         if (parts[2] === "trace") {
           const n = Number(url.searchParams.get("n"));
           if (Number(url.searchParams.get("gen")) !== generation) return json(res, 409, { error: "the trace file was cleared or replaced" });
           if (!traces || !Number.isInteger(n) || n < 1 || n > count) return json(res, 404, { error: `no trace ${n}` });
           return send(res, 200, "application/json", traces.raw(n - 1));
+        }
+        if (parts[2] === "human") {
+          const n = Number(url.searchParams.get("n"));
+          if (Number(url.searchParams.get("gen")) !== generation) return json(res, 409, { error: "the trace file was cleared or replaced" });
+          if (!traces || !Number.isInteger(n) || n < 1 || n > count) return json(res, 404, { error: `no trace ${n}` });
+          return json(res, 200, { human: getHumanView(worktree.file, traces.header(n - 1)) ?? null });
         }
       } catch (error) {
         return json(res, 500, { error: `cannot read ${worktree.file}: ${(error as Error).message}` });

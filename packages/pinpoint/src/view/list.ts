@@ -1,4 +1,5 @@
 import type { TraceNode } from "../types.ts";
+import { traceKey } from "./human.ts";
 import { headline } from "./shared.ts";
 import type { TraceFile, TraceHeader } from "./tracefile.ts";
 
@@ -28,7 +29,8 @@ export function renderList(file: TraceFile, options: ListOptions = {}): string {
   const hidden = matched - shown.length;
   const out: string[] = hidden > 0 ? [`(${hidden} earlier traces not shown)`] : [];
   for (const { index: i, h } of shown) {
-    out.push(`${String(i + 1).padStart(3)}  ${clock(h.wall)}  ${width ? `${(h.app ?? "").padEnd(width)}  ` : ""}${describe(h)}  ${h.kept ?? h.calls}/${h.calls} calls${h.ms === undefined ? "" : `  ${h.ms}ms`}${h.detail ? `  ${h.detail}` : ""}`);
+    const spans = options.humanSpans?.[traceKey(h)];
+    out.push(`${String(i + 1).padStart(3)}  ${clock(h.wall)}  ${width ? `${(h.app ?? "").padEnd(width)}  ` : ""}${describe(h)}  ${h.kept ?? h.calls}/${h.calls} calls${h.ms === undefined ? "" : `  ${h.ms}ms`}${h.detail ? `  ${h.detail}` : ""}${spans ? `  · ${spans} ${spans === 1 ? "span" : "spans"}` : ""}`);
   }
   return out.join("\n");
 }
@@ -39,6 +41,8 @@ export interface ListOptions {
   since?: number;
   /** Only the newest this many of the traces that match. */
   last?: number;
+  /** Span counts per `traceKey(header)`, for traces that have a saved `pinpoint human` view. */
+  humanSpans?: Record<string, number>;
 }
 
 /** When a trace started, as local `HH:MM:SS`. */

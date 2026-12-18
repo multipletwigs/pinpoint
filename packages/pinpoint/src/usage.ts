@@ -31,6 +31,8 @@ Commands. "pinpoint <command> --help" prints only that command's part of this pa
                                       Example: pinpoint run pnpm dev
   pinpoint list                       What happened: one numbered line per trace.
   pinpoint show [<trace>]             What a trace did: its call tree.
+  pinpoint human [<trace>]            Human-optimized view: group calls into named spans,
+                                      or read and expand saved spans in the terminal.
   pinpoint call [<trace>] <n>         What went in and out of call #n, in full.
   pinpoint find <text> [<trace>]      Where a value appears: an address, an id, any text.
   pinpoint top [<trace>]              Where the calls went: totals per function or directory.
@@ -98,6 +100,27 @@ const SECTIONS: Record<string, string> = {
     --io     only the outgoing HTTP requests, each under the call that made it
     --width  cut each line to this many characters; "pinpoint call <n>" has the whole value
     --all    every call on its own line, with start offsets and exact times`,
+  human: `pinpoint human [<trace>] [--expand <n[,m]|all>] [--json <json>] [--clear] [--app <name>]
+    Saves or prints a human-optimized span view for a trace: calls grouped into named sections
+    with plain-English descriptions and grounded timing bars. Saved alongside the trace file
+    in <traces>.human.json and rendered live in "pinpoint view" as well.
+
+    Save spans atomically (stdin or --json):
+      pinpoint human 12 <<'EOF'
+      {
+        "summary": "Checkout applied a 10x discount (-$1000) and failed charging the card.",
+        "spans": [
+          { "title": "Load cart & coupons", "description": "Read coupons.json for cart 42.", "calls": ["1-5"] },
+          { "title": "Apply SPRING10 discount", "description": "findRate returned 10 instead of 0.10.", "calls": ["6-7"], "status": "warn" },
+          { "title": "Charge card", "description": "POST /charge returned 503.", "calls": ["8-9"], "status": "error" }
+        ]
+      }
+      EOF
+    Each span's "calls" accepts numbers, "#n", or ranges ("1-5"). Timing, errors and HTTP
+    counts are computed from the real calls; "status" ("ok" | "warn" | "error") is optional.
+    --expand  unfold span #n (e.g. --expand 2, --expand 1,3, or --expand all) into raw calls
+    --json    pass the JSON batch directly instead of stdin
+    --clear   remove the saved human view for this trace`,
   call: `pinpoint call [<trace>] <n> [--only args|result|io] [--max <chars>] [--app <name>]
     The arguments and the returned or thrown value of call #n with nested objects opened up,
     and the request and response body of each outgoing call it made. Values longer than
@@ -246,6 +269,7 @@ Pinpoint records this project's code as it runs. Each request, timer tick and jo
 - Before fixing a bug or changing what the code does, record it and read the trace. Do this first, not after reading the code: what ran, in what order and with which values, is recorded.
 - Record anything that runs the code by putting \`pinpoint run\` in front of it: the dev server (\`pinpoint run pnpm dev\`), one test file (\`pinpoint run npx mocha test/users.js\`), or a few lines that reproduce the problem (\`pinpoint run node repro.js\`).
 - Then read it: \`pinpoint list\`, \`pinpoint show <trace>\` and \`pinpoint call <trace> <n>\`. \`pinpoint clear\` beforehand leaves only your run in the list.
+- When explaining a trace for a human (or when asked to group/summarize one), inspect it with \`pinpoint show\` and save named spans with \`pinpoint human <trace>\` so they can inspect it in the terminal or \`pinpoint view\`.
 - When a message names a trace and calls ("call #27 of trace 24"), open them: \`pinpoint call 24 27\`.
 - Run \`pinpoint --help\` once before the first use: it explains the output and every command.
 - Only code run under the recorder leaves traces. If \`pinpoint list\` shows nothing after a run, say so; do not go on without it.

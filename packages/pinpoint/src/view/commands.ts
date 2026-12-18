@@ -67,14 +67,19 @@ function sinceTime(value: string): number {
   return at;
 }
 
-function list(argv: string[], load: Open): string {
+export interface ReadExtras {
+  /** Span counts per `traceKey(header)`, for `pinpoint list`. */
+  humanSpans?: Record<string, number>;
+}
+
+function list(argv: string[], load: Open, extras?: ReadExtras): string {
   const { flags, rest } = parseArgs(argv, ["file", "app", "last", "since"]);
   if (rest.length) fail(`unexpected argument ${rest[0]}`);
   const since = flags.since === undefined ? undefined : sinceTime(flags.since);
   const file = load(flags.file, true);
   if (!file.count) return "No traces recorded yet.";
   // The size is on every listing, so whoever is recording sees the file grow and clears it.
-  return `${renderList(file, { app: flags.app, since, last: wholeNumber("--last", flags.last, 1) })}\n\n${file.count} traces, ${size(file.bytes)}.${file.bytes >= LARGE / 8 ? ` ${clearHint}` : ""}`;
+  return `${renderList(file, { app: flags.app, since, last: wholeNumber("--last", flags.last, 1), humanSpans: extras?.humanSpans })}\n\n${file.count} traces, ${size(file.bytes)}.${file.bytes >= LARGE / 8 ? ` ${clearHint}` : ""}`;
 }
 
 function show(argv: string[], load: Open): string {
@@ -137,9 +142,9 @@ function diff(argv: string[], load: Open): string {
 
 /** The commands that only read traces. */
 export const READ_COMMANDS = ["list", "show", "call", "find", "top", "diff"] as const;
-const readers: Record<string, (argv: string[], open: Open) => string> = { list, show, call, find, top, diff };
+const readers: Record<string, (argv: string[], open: Open, extras?: ReadExtras) => string> = { list, show, call, find, top, diff };
 
 /** What a reading command prints. Throws a `UsageError` when it cannot be run as written. */
-export function readCommand(command: (typeof READ_COMMANDS)[number], argv: string[], open: Open): string {
-  return readers[command]!(argv, open);
+export function readCommand(command: (typeof READ_COMMANDS)[number], argv: string[], open: Open, extras?: ReadExtras): string {
+  return readers[command]!(argv, open, extras);
 }

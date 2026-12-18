@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { describe, numberedCalls, renderAsk, renderCall, size, tracesFromText, type TraceFile, type TraceHeader, type TraceRecord } from 'usepinpoint/browser'
+import { describe, numberedCalls, renderAsk, renderCall, renderHumanPrompt, size, tracesFromText, type HumanView as HumanViewData, type TraceFile, type TraceHeader, type TraceRecord } from 'usepinpoint/browser'
+import { HumanView } from './HumanView.tsx'
 import { Tree } from './Tree.tsx'
 
 /** The traces on show: those of the file `pinpoint view` serves, or of a file opened in the page. */
@@ -30,6 +31,8 @@ interface Listing {
   traces: TraceHeader[]
   worktrees: Worktree[]
   apps: AppState[]
+  humanRev?: number
+  humanSpans?: Record<number, number>
 }
 
 /** An app that writes to this trace file, and whether its traces are being written. */
@@ -343,6 +346,12 @@ export default function App() {
   const [clearing, setClearing] = useState(false)
   const [query, setQuery] = useState('')
   const [shown, setShown] = useState(PAGE)
+  const [humanRev, setHumanRev] = useState(0)
+  const [humanSpans, setHumanSpans] = useState<Record<number, number>>({})
+  const [humanData, setHumanData] = useState<{ index: number; gen: number; view: HumanViewData | null } | null>(null)
+  // Null = auto (Human when a trace has saved spans, else Calls); explicit choice persists until switching trace.
+  const [viewMode, setViewMode] = useState<'human' | 'calls' | null>(null)
+  const [groupCopied, setGroupCopied] = useState(false)
   // A file opened in the page, kept whole.
   const opened = useRef<TraceFile | null>(null)
   const have = useRef({ gen: -1, count: 0, live: false })
@@ -355,6 +364,7 @@ export default function App() {
   const select = useCallback((index: number | null) => {
     setSelected(index)
     setPicked(NONE)
+    setViewMode(null)
   }, [])
 
   const load = (name: string, text: string) => {
@@ -413,6 +423,8 @@ export default function App() {
         setError((old) => (old?.startsWith('No worktree') ? null : old))
         setWorktrees((old) => (JSON.stringify(old) === JSON.stringify(listing.worktrees) ? old : listing.worktrees))
         setApps((old) => (JSON.stringify(old) === JSON.stringify(listing.apps) ? old : listing.apps))
+        if (listing.humanRev !== undefined) setHumanRev(listing.humanRev)
+        if (listing.humanSpans !== undefined) setHumanSpans((old) => (JSON.stringify(old) === JSON.stringify(listing.humanSpans) ? old : listing.humanSpans!))
         const nextHeaders = replaced ? listing.traces : listing.traces.length ? [...headersRef.current.slice(0, listing.from), ...listing.traces] : headersRef.current
         headersRef.current = nextHeaders
         setSource({ name: listing.file, flag: listing.flag, dir: listing.dir, live: true, gen: listing.gen, bytes: listing.bytes, headers: nextHeaders })
@@ -470,6 +482,21 @@ export default function App() {
       })
     return () => stop.abort()
   }, [selected, gen, live])
+
+  // Read the selected trace's saved human view (if served by `pinpoint view`).
+  useEffect(() => {
+    if (selected === null || gen === undefined || !live) return
+    const stop = new AbortController()
+    fetch(`${API}/human?gen=${gen}&n=${selected + 1}`, { signal: stop.signal })
+      .then((res) => (res.ok ? (res.json() as Promise<{ human: HumanViewData | null }>) : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((body) => {
+        setHumanData({ index: selected, gen, view: body.human })
+      })
+      .catch(() => {
+        // Ignore aborts or transient errors; raw calls remain visible.
+      })
+    return () => stop.abort()
+  }, [selected, gen, live, humanRev])
 
   // Keep the address on what is shown, so a reload or a shared link opens the same trace, calls and service filter.
   useEffect(() => {
@@ -529,6 +556,8 @@ export default function App() {
       .catch((e: Error) => setError(`Could not ${paused ? 'pause' : 'resume'} ${app}: ${e.message}`))
   }
   const current = record && source && record.gen === source.gen && record.index === selected ? record.record : undefined
+  const currentHuman = humanData && source && humanData.gen === source.gen && humanData.index === selected ? humanData.view : null
+  const activeMode: 'human' | 'calls' = viewMode ?? (currentHuman ? 'human' : 'calls')
   // In the trace's order; a handle from the address that this trace does not have is left out.
   const shownCalls = useMemo(() => (current ? picked.filter((n) => n <= current.kept).sort((a, b) => a - b) : NONE), [current, picked])
   const header = source && selected !== null ? source.headers[selected] : undefined
@@ -614,6 +643,7 @@ export default function App() {
                         <span className="where">
                           {clock(h.wall)}
                           {h.app && ` · ${h.app}`} · {h.kept ?? h.calls}/{h.calls} calls{h.ms !== undefined && ` · ${h.ms}ms`}
+                          {humanSpans[index] ? ` · ${humanSpans[index]} ${humanSpans[index] === 1 ? 'span' : 'spans'}` : ''}
                           {h.detail && ` · ${h.detail}`}
                         </span>
                       </button>
@@ -637,18 +667,75 @@ export default function App() {
           {header && selected !== null ? (
             <section>
               <div className="head">
-                <h2>
-                  <span className="where">{selected + 1}</span> {header.app && <span className="where">{header.app}</span>} <span className={(header.status ?? 0) >= 400 ? 'err' : ''}>{describe(header)}</span>
-                </h2>
-                <p className="where">
-                  {header.kept ?? header.calls} of {header.calls} calls written in full{header.ms !== undefined && ` · ${header.ms}ms`} · started {clock(header.wall)}
-                  {header.detail && ` · ${header.detail}`}
-                </p>
+                <div className="headbar">
+                  <div>
+                    <h2>
+                      <span className="where">{selected + 1}</span> {header.app && <span className="where">{header.app}</span>} <span className={(header.status ?? 0) >= 400 ? 'err' : ''}>{describe(header)}</span>
+                    </h2>
+                    <p className="where">
+                      {header.kept ?? header.calls} of {header.calls} calls written in full{header.ms !== undefined && ` · ${header.ms}ms`} · started {clock(header.wall)}
+                      {header.detail && ` · ${header.detail}`}
+                    </p>
+                  </div>
+                  {source.live && (
+                    <div className="viewtabs" role="tablist" aria-label="Trace view">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeMode === 'human'}
+                        className={activeMode === 'human' ? 'viewtab on' : 'viewtab'}
+                        onClick={() => setViewMode('human')}>
+                        Human{currentHuman ? ` (${currentHuman.spans.length})` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeMode === 'calls'}
+                        className={activeMode === 'calls' ? 'viewtab on' : 'viewtab'}
+                        onClick={() => setViewMode('calls')}>
+                        Calls
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
               {current ? (
                 <>
                   <div className="scroll">
-                    <Tree key={`${source.gen}:${selected}`} record={current} query={needle} picked={picked} onPick={setPicked} />
+                    {activeMode === 'human' ? (
+                      currentHuman ? (
+                        <HumanView key={`${source.gen}:${selected}:${humanRev}`} record={current} view={currentHuman} query={needle} picked={picked} onPick={setPicked} />
+                      ) : (
+                        <div className="human-empty">
+                          <p>
+                            <b>No human span view for trace {selected + 1} yet.</b>
+                          </p>
+                          <p className="where">
+                            Have your coding agent group this trace into named sections with <code>pinpoint human {selected + 1}</code> — this page updates live as soon as it saves.
+                          </p>
+                          <div className="human-empty-actions">
+                            <button
+                              type="button"
+                              className="primary"
+                              onClick={() => {
+                                const prompt = renderHumanPrompt(current, { trace: selected + 1, file: source.flag || undefined, dir: source.dir })
+                                void copyText(prompt).then((ok) => {
+                                  if (!ok) return
+                                  setGroupCopied(true)
+                                  setTimeout(() => setGroupCopied(false), 2500)
+                                })
+                              }}>
+                              {groupCopied ? 'Copied prompt' : 'Copy prompt for agent'}
+                            </button>
+                            <button type="button" className="link" onClick={() => setViewMode('calls')}>
+                              View raw call tree
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    ) : (
+                      <Tree key={`${source.gen}:${selected}`} record={current} query={needle} picked={picked} onPick={setPicked} />
+                    )}
                   </div>
                   {shownCalls.length > 0 && <Detail record={current} calls={shownCalls} />}
                   <Ask key={`${source.gen}:${selected}`} record={current} trace={selected + 1} calls={shownCalls} flag={source.flag} dir={source.dir} onWholeTrace={() => setPicked(NONE)} />

@@ -6,11 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
+import { clearHumanStore, deleteHumanView, getHumanView, pruneHumanStore, readHumanMtime, readHumanStore, setHumanView } from "./human.ts";
 import { findProject, type Project } from "./project.ts";
 import { viewTraces } from "./serve.ts";
 import { PROMPT, USAGE, usageOf } from "./usage.ts";
 import { clearHint, LARGE, parseArgs, wholeNumber } from "./view/commands.ts";
-import { openTraces, READ_COMMANDS, readCommand, selectTraces, size, UsageError, type TraceFile } from "./view/index.ts";
+import { formatHandles, numberedCalls, openTraces, parseHumanInput, READ_COMMANDS, readCommand, renderHuman, selectTraces, size, traceKey, uncoveredHandles, UsageError, type TraceFile } from "./view/index.ts";
 
 const fail = (message: string): never => {
   console.error(`pinpoint: ${message}\nRun "pinpoint --help" for the commands.`);
@@ -168,6 +169,8 @@ function clear(argv: string[]): void {
   }
   const kept = Math.min(keep, traces.count);
   if (kept) {
+    const keepKeys = new Set<string>();
+    for (let i = traces.count - kept; i < traces.count; i++) keepKeys.add(traceKey(traces.header(i)));
     // The newest traces are copied to a file beside this one, which is then renamed over it, so
     // a reader never sees half a file. A trace the recorder appends meanwhile is lost.
     const temp = `${file}.${process.pid}.tmp`;
@@ -183,9 +186,98 @@ function clear(argv: string[]): void {
     closeSync(from);
     closeSync(to);
     renameSync(temp, file);
-  } else rmSync(file, { force: true });
+    pruneHumanStore(file, keepKeys);
+  } else {
+    rmSync(file, { force: true });
+    clearHumanStore(file);
+  }
   const after = kept ? statSync(file).size : 0;
   console.log(`Removed ${traces.count - kept} of ${traces.count} traces from ${file} (${size(traces.bytes)} → ${size(after)}).`);
+}
+
+function humanSpansFor(file: string): Record<string, number> | undefined {
+  if (!readHumanMtime(file)) return undefined;
+  const store = readHumanStore(file);
+  const counts: Record<string, number> = {};
+  for (const [key, view] of Object.entries(store)) counts[key] = view.spans.length;
+  return counts;
+}
+
+function parseExpand(raw: string | undefined): number[] | "all" | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "all") return "all";
+  const indices: number[] = [];
+  for (const part of trimmed.split(",").map((s) => s.trim()).filter(Boolean)) {
+    const n = Number(part);
+    if (!Number.isInteger(n) || n < 1) fail(`--expand expects "all" or 1-based span numbers (e.g. 1,3), got "${part}"`);
+    indices.push(n);
+  }
+  if (!indices.length) fail('--expand expects "all" or at least one span number');
+  return indices;
+}
+
+/**
+ * `pinpoint human [<trace>]` saves or displays a human-optimized semantic span view for a trace.
+ * Pipe JSON on stdin (or pass `--json`) to save spans atomically; run with no input to read them.
+ */
+function human(argv: string[]): void {
+  const { flags, rest } = parseArgs(argv, ["file", "app", "json", "expand"], ["clear"]);
+  if (rest.length > 1) fail(`unexpected argument ${rest[1]}`);
+  const target = path.resolve(flags.file ?? defaultFile());
+  const file = load(flags.file);
+  const which = rest[0] ?? "last";
+  const index = selectTraces(file, which, flags.app).at(-1);
+  if (index === undefined) return fail(file.count ? `no trace matches "${which}"${flags.app ? ` for app ${flags.app}` : ""} (there are ${file.count}; see "pinpoint list")` : "no traces recorded yet");
+  const header = file.header(index);
+  const traceNum = index + 1;
+
+  if (flags.clear !== undefined) {
+    const removed = deleteHumanView(target, header);
+    console.log(removed ? `Cleared human view for trace ${traceNum}.` : `Trace ${traceNum} has no saved human view.`);
+    return;
+  }
+
+  let payload = flags.json;
+  if (payload === undefined && flags.expand === undefined && !process.stdin.isTTY) {
+    try {
+      const stdinText = readFileSync(0, "utf8");
+      if (stdinText.trim()) payload = stdinText;
+    } catch {
+      // Stdin unavailable or unreadable: fall back to read mode.
+    }
+  }
+
+  const record = file.record(index);
+  if (payload !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch (error) {
+      return fail(`invalid JSON for pinpoint human: ${(error as Error).message}`);
+    }
+    let view;
+    try {
+      view = parseHumanInput(parsed, record);
+    } catch (error) {
+      return fail((error as Error).message);
+    }
+    setHumanView(target, header, view);
+    const total = numberedCalls(record).length;
+    const missing = uncoveredHandles(record, view);
+    const covered = total - missing.length;
+    console.log(renderHuman(record, view, { trace: traceNum, expand: parseExpand(flags.expand), file: flags.file }));
+    console.log(`\nSaved ${view.spans.length} ${view.spans.length === 1 ? "span" : "spans"} for trace ${traceNum} (${covered}/${total} calls covered${missing.length ? `; ungrouped: ${formatHandles(missing)}` : ""}).`);
+    return;
+  }
+
+  const existing = getHumanView(target, header);
+  if (!existing) {
+    const fileFlag = flags.file ? ` --file ${flags.file}` : "";
+    console.log(`Trace ${traceNum} has no human view yet.\nInspect it with "pinpoint show ${traceNum}${fileFlag}", then pipe span JSON into "pinpoint human ${traceNum}${fileFlag}" (see "pinpoint human --help").`);
+    return;
+  }
+  console.log(renderHuman(record, existing, { trace: traceNum, expand: parseExpand(flags.expand), file: flags.file }));
 }
 
 function detail(argv: string[]): void {
@@ -279,7 +371,11 @@ try {
     if (argv.length) fail(`unexpected argument ${argv[0]}`);
     process.stdout.write(PROMPT);
   }
-  else if ((READ_COMMANDS as readonly string[]).includes(command)) console.log(readCommand(command as (typeof READ_COMMANDS)[number], argv, load));
+  else if ((READ_COMMANDS as readonly string[]).includes(command)) {
+    const extras = command === "list" ? { humanSpans: humanSpansFor(path.resolve(parseArgs(argv, ["file", "app", "last", "since"]).flags.file ?? defaultFile())) } : undefined;
+    console.log(readCommand(command as (typeof READ_COMMANDS)[number], argv, load, extras));
+  }
+  else if (command === "human") human(argv);
   else if (command === "clear") clear(argv);
   else if (command === "detail") detail(argv);
   else if (command === "demo") {

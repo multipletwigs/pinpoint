@@ -147,3 +147,26 @@ export interface TraceMeta {
   stats: TraceStats;
   sites: Site[];
 }
+
+export type HumanSpanStatus = "ok" | "warn" | "error";
+
+/** One AI-generated semantic span grouping a set of real calls in a trace. */
+export interface HumanSpan {
+  /** Short plain-English label describing what this section does. */
+  title: string;
+  /** Optional 1–2 sentence explanation of key values, decisions, or failures. */
+  description?: string;
+  /** Sorted, deduplicated 1-based call handles belonging to this span. */
+  calls: number[];
+  /** Optional status override; errors and failed HTTP requests are also inferred from underlying calls. */
+  status?: HumanSpanStatus;
+}
+
+/** Human-optimized grouped span view for one trace, written by `pinpoint human`. */
+export interface HumanView {
+  /** Optional 1-line summary of the trace as a whole. */
+  summary?: string;
+  spans: HumanSpan[];
+  /** ISO timestamp when this human view was saved. */
+  updatedAt: string;
+}
