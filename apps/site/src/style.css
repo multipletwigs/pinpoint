@@ -18,8 +18,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/28px var
  */
 .title { position: fixed; top: var(--top); left: 0; right: 0; }
 .title > div { max-width: var(--wide); margin: 0 auto; padding: 0 1.5rem; }
-.mark { display: flex; justify-content: space-between; gap: 1rem; height: 1.9rem; margin: 0 0 1.5rem; color: var(--fg); font-family: var(--mono); font-size: 0.85rem; }
-.mark code { font: inherit; color: var(--text); user-select: all; }
+.mark { height: 1.9rem; margin: 0 0 1.5rem; color: var(--fg); font-family: var(--mono); font-size: 0.85rem; }
 h1 { font-size: var(--row); line-height: var(--row); font-weight: 500; color: var(--fg); margin: 0; letter-spacing: -0.02em; }
 /* The title fades in from the top: one gradient across all three lines, showing only through the letters. */
 h1 { background: linear-gradient(rgb(17 17 17 / 0.78), var(--fg) 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -67,18 +66,36 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .run { display: flex; align-items: center; gap: 0.6rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.5rem 0.3rem 0.9rem; font-size: 0.85rem; }
 .run code { flex: 1; min-width: 0; color: var(--fg); white-space: nowrap; overflow-x: auto; }
 .run .lang { flex: none; font: 0.7rem/1.4 var(--mono); color: var(--dim); background: var(--chip); border-radius: 4px; padding: 0.08rem 0.4rem; }
-.copy { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 6px; color: var(--dim); }
-.copy:hover { color: var(--fg); }
-.copy.copied { color: var(--accent); }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin-top: 1rem; }
+.actions > * { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-height: 2.35rem; padding: 0 0.85rem; font-size: 0.85rem; border: 1px solid var(--line); border-radius: 6px; background: var(--box); color: var(--item); text-decoration: none; }
+.actions button { min-width: 10rem; background: var(--fg); color: var(--sheet); border-color: var(--fg); }
+.actions button:hover { background: var(--item); }
+.actions a:hover { background: var(--chip); }
+.actions svg, .run svg { width: 15px; height: 15px; }
+.sheet > ol { margin: 0.4rem 0 0; padding-left: 1.3rem; color: var(--item); }
+.sheet > ol li::marker { color: var(--dim); }
+.sheet > ol li + li { margin-top: 0.25rem; }
+.sheet > ol code { white-space: normal; }
+.agent-prompt { align-items: flex-start; padding-block: 0.55rem; }
+.agent-prompt p { flex: 1; min-width: 0; margin: 0; font: 0.8rem/1.7 var(--mono); color: var(--item); overflow-wrap: anywhere; }
+.run button { display: grid; flex: none; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 6px; color: var(--dim); }
+.run button:hover { color: var(--fg); }
+.run button.copied svg { display: none; }
+.run button.copied:has(svg)::after { content: "✓"; color: var(--accent); }
 
-/* The frameworks it was tried on, scrolling past. The list is in the page twice so the loop has no seam. */
-.works { display: flex; align-items: center; gap: 1.2rem; margin-top: 1.2rem; }
-.works > span { flex: none; }
-.marquee { display: flex; min-width: 0; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
-.marquee ul { display: flex; flex: none; gap: 2.2rem; padding-right: 2.2rem; color: var(--fg); animation: past 22s linear infinite; }
-.marquee:hover ul { animation-play-state: paused; }
-@keyframes past { to { transform: translateX(-100%); } }
-@media (prefers-reduced-motion: reduce) { .marquee ul { animation: none; } }
+#manual-install { color: var(--fg); font-weight: 500; }
+.managers { display: flex; gap: 0.85rem; margin: 0.85rem 0 0.45rem; }
+.managers label { position: relative; cursor: pointer; color: var(--dim); font-size: 0.875rem; font-weight: 500; }
+.managers input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.managers label:is(:hover, :has(:checked)) { color: var(--fg); }
+.managers label:has(:focus-visible) { outline: 2px solid var(--io); outline-offset: 2px; border-radius: 3px; }
+.install-command { padding: 0.3rem 1rem; gap: 0.75rem; background: var(--bg); border: 0; border-radius: 12px; }
+.install-command .dim { font-family: var(--mono); }
+.install-command code { white-space: normal; overflow-wrap: anywhere; line-height: 1.55; }
+.install-command button { width: auto; min-width: 3.3rem; justify-items: end; font-weight: 500; font-size: 0.8125rem; }
+@media (max-width: 26rem) {
+  .install-command { gap: 0.45rem; padding-inline: 0.65rem; font-size: 0.76rem; }
+}
 
 /* The examples to pick from. On a narrow window the row scrolls sideways. */
 .tabs { display: flex; gap: 0.2rem; margin: 0.2rem 0 0.6rem; overflow-x: auto; }
@@ -164,7 +181,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .vbar { display: flex; gap: 0.75rem; }
 .vurl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vlive, .vok { color: var(--accent); }
-.vmain { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); height: 27rem; background: var(--sheet); line-height: 1.6; }
+.vmain { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); height: 28rem; background: var(--sheet); line-height: 1.6; }
 .vnav { border-right: 1px solid var(--line); overflow-y: auto; padding: 0.4rem; }
 .vitem { display: block; width: 100%; text-align: left; padding: 0.35rem 0.55rem; border-radius: 6px; }
 .vitem[aria-current="true"] { background: var(--chip); }
@@ -211,12 +228,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .vclear { color: var(--dim); padding: 0 0.3rem; line-height: 1; }
 .vclear:hover { color: var(--fg); }
 
-.vtree { font: 0.69rem/1.65 var(--mono); color: var(--item); min-width: 34rem; }
+.vtree { position: relative; font: 0.69rem/1.65 var(--mono); color: var(--item); min-width: 34rem; }
 .vrow { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 4rem; gap: 0.7rem; align-items: center; padding: 0 0.4rem; border: 1px solid transparent; border-radius: 3px; }
 .vcall { cursor: pointer; }
 .vcall:hover { background: var(--box); }
-/* Scrubbing: what was running at that moment carries a rule; a selected stretch of time fades what lies outside it. */
-.vrow.now { border-radius: 0; box-shadow: inset 2px 0 0 rgb(var(--pink)); }
+/* Highlight active rows without adding a separate left border at each depth. */
+.vrow.now { background-color: rgb(var(--pink) / 0.055); }
 .vrow.out { opacity: 0.45; }
 /* A picked call carries the mark the example above gives the line that is running. */
 .vrow.picked, .vrow.picked:hover { border-color: rgb(var(--pink) / 0.45); background: repeating-linear-gradient(-45deg, rgb(var(--pink) / 0.07) 0 1px, transparent 1px 6px); }
@@ -240,6 +257,33 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .vbar2 span.err { background: var(--err); }
 .vbar2 i { position: absolute; top: -4px; bottom: -4px; width: 1px; background: rgb(var(--pink)); }
 
+/* The grouped view still uses the trace's waterfall and call selection. */
+.vtree.grouped { min-width: 0; }
+.vtree .vdepart { position: absolute; left: 0; pointer-events: none; transform-origin: left center; }
+.vrow.vstep { align-items: start; padding-block: 0.2rem 0.25rem; }
+.vstep .vbar2 { margin-top: 0.42rem; }
+.vstep .vbar2 span { transform-origin: left; }
+.vcell { min-width: 0; }
+.vcell .vtext { flex-wrap: wrap; row-gap: 0.1rem; }
+.vcell .vfn { font: 500 0.8rem/1.45 var(--sans); }
+.vdesc { padding-left: 1.5rem; margin-top: 0.05rem; font: 0.74rem/1.45 var(--sans); color: var(--dim); }
+.vtag.io { background: #e3f0fd; color: var(--io); }
+.vrow.vdetails { display: block; }
+.vdetails p { margin: 0.1rem 0 0.35rem 1.5rem; font: 0.78rem/1.55 var(--sans); color: var(--item); }
+@media (max-width: 44rem) {
+  .grouped .vrow { grid-template-columns: minmax(0, 1fr) 3.3rem; gap: 0.25rem; padding-inline: 0.12rem; }
+  .grouped .vstep .vms { font-size: 0.62rem; }
+  .grouped .vstep .vdesc { padding-left: 0; }
+  .grouped .vstep .err { display: none; }
+  .grouped .vstep:has(.err) .vfn { color: var(--err); }
+  .grouped .vbar2, .grouped .vtag { display: none; }
+  .grouped .vtext { flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; row-gap: 0.1rem; }
+  .grouped .vtext > * { max-width: 100%; }
+  .vcell .vtext { gap: 0.15rem 0.35rem; }
+  .vcell .vfn { flex: 1 0 6rem; }
+  .vtimeline { position: relative; }
+}
+
 /* The picked calls: one line naming them, which opens into their values. */
 .vdetail { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 8.6rem; margin: 0 1.1rem; background: var(--box); border: 1px solid var(--line); border-radius: 6px; }
 .vdetailhead { flex: none; display: flex; align-items: baseline; gap: 0.4rem; width: 100%; padding: 0.2rem 0.6rem; text-align: left; font: 0.69rem/1.65 var(--mono); color: var(--item); }
@@ -258,6 +302,15 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .view .vhint { margin-top: 0.35rem; font-size: 0.75rem; color: var(--dim); }
 .view button:focus-visible { outline: 1px solid var(--dim); outline-offset: 1px; }
 
+@media (max-width: 44rem) {
+  .vhead, .vscroll, .vask { padding-inline: 0.65rem; }
+  .vbtns { flex-wrap: wrap; flex: auto; gap: 0.28rem; }
+  .vbtn { padding-inline: 0.3rem; }
+  .vaskline { flex-wrap: wrap; }
+  .vaskline input { flex-basis: 5rem; }
+  .vprimary { min-width: auto; padding-inline: 0.45rem; margin-left: auto; }
+}
+
 /* The box dragged over the rows, and the pointer that shows how: both are placed from the corner of the demo's window. */
 .vbox { position: absolute; z-index: 5; border: 1px solid rgb(var(--pink) / 0.7); background: rgb(var(--pink) / 0.06); pointer-events: none; }
 .vcursor { position: absolute; z-index: 6; top: 0; left: 0; pointer-events: none; opacity: 0; transition: opacity 0.3s; }
@@ -267,11 +320,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* The key held while the box is dragged. */
 .vkey { position: absolute; top: 18px; left: 14px; padding: 0 0.4rem; border-radius: 4px; background: var(--fg); color: #fff; font: 0.62rem/1.15rem var(--mono); white-space: nowrap; opacity: 0; transition: opacity 0.15s; }
 .vcursor.cmd .vkey { opacity: 1; }
-.vmsg .log { height: calc(21 * 1.65em + 1.9rem); overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.vmsg .log { max-height: calc(21 * 1.65em + 1.9rem); overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .vnote { transition: color 0.2s; }
 /* A narrow window puts the list of traces above the trace. */
 @media (max-width: 52rem) {
-  .vmain { grid-template-columns: minmax(0, 1fr); grid-template-rows: 6.9rem minmax(0, 1fr); height: 34rem; }
+  .vmain { grid-template-columns: minmax(0, 1fr); grid-template-rows: 6.9rem minmax(0, 1fr); height: 40rem; }
   .vnav { border-right: 0; border-bottom: 1px solid var(--line); }
 }
 

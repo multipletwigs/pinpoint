@@ -3,6 +3,8 @@ import { renderAsk } from "../../../packages/pinpoint/src/view/ask.ts";
 import { describe } from "../../../packages/pinpoint/src/view/list.ts";
 import { insideNames, numberedCalls, renderCall } from "../../../packages/pinpoint/src/view/tree.ts";
 import { escape, reducedMotion, wait, whenSeen } from "./dom";
+import { formatHandles, type ResolvedHumanSpan } from "../../../packages/pinpoint/src/view/human.ts";
+import { checkoutSpans } from "./checkout";
 import { TRACES } from "./traces";
 
 /**
@@ -18,10 +20,12 @@ import { TRACES } from "./traces";
 
 /** One line of the tree as drawn. */
 type Row =
+  | { kind: "step"; group: ResolvedHumanSpan; depth: number; open: boolean }
   | { kind: "call"; node: TraceNode; depth: number; handle: number; open: boolean; foldable: boolean }
   | { kind: "edge"; edge: Edge; depth: number }
   | { kind: "quick"; node: TraceNode; depth: number; calls: number; open: boolean }
   | { kind: "hidden"; group: Hidden; depth: number }
+  | { kind: "note"; text: string; depth: number }
   | { kind: "more"; text: string; depth: number };
 interface Point {
   x: number;
@@ -35,7 +39,7 @@ interface Keys {
 
 /** The address `pinpoint view` would show these at, and the question the pointer types. */
 const ADDRESS = "localhost:4747/shop/";
-const QUESTION = "Why was this card declined?";
+const QUESTION = "Why did checkout return 500 for cart 42?";
 /** The calls the pointer drags its box over: the cart that was loaded and the charge that failed. */
 const SHOWN = [3, 4];
 /** The most calls a dragged stretch of time picks. */
@@ -44,7 +48,6 @@ const LANES = 8;
 const KEY = 28;
 const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform);
 const MOD = MAC ? "⌘" : "Ctrl";
-for (const el of document.querySelectorAll(".modkey")) el.textContent = MOD;
 
 const ms = (n: number): string => `${+n.toFixed(2)}ms`;
 const clock = (wall: string): string => new Date(wall).toTimeString().slice(0, 8);
@@ -72,6 +75,7 @@ root.innerHTML = `
           <div class="vcontrols">
             <p class="vaxis"></p>
             <div class="vbtns">
+              <button type="button" class="vbtn" data-action="group"></button>
               <button type="button" class="vbtn" data-action="expand">Expand all</button>
               <button type="button" class="vbtn" data-action="clear" hidden>Clear</button>
               <button type="button" class="vbtn" data-action="replay">Replay</button>
@@ -136,16 +140,37 @@ let quickOpen = new Set<TraceNode>();
 let detailOpen = false;
 let copied: "yes" | "failed" | null = null;
 let rows: Row[] = [];
+let groups: ResolvedHumanSpan[] = [];
+let grouped = false;
+const expanded = new Set<number>();
 
 function layout(): Row[] {
   const out: Row[] = [];
-  const visit = (node: TraceNode, depth: number): void => {
+  const owners = new Map<TraceNode, ResolvedHumanSpan>();
+  if (grouped) for (const group of groups) for (const node of group.nodes) owners.set(node, group);
+  // Mirror the viewer's tree. A closed span hides only its own calls. Its
+  // outgoing branches stay visible one level beneath the span.
+  const visit = (node: TraceNode, depth: number, active?: ResolvedHumanSpan): void => {
+    const group = owners.get(node);
+    if (group && group !== active) {
+      const open = expanded.has(group.index);
+      out.push({ kind: "step", group, depth, open });
+      if (open) {
+        if (group.span.details) out.push({ kind: "note", text: group.span.details, depth: depth + 1 });
+        visit(node, depth + 1, group);
+      } else {
+        for (const member of group.nodes) {
+          for (const child of member.children) if (owners.get(child) !== group) visit(child, depth + 1);
+        }
+      }
+      return;
+    }
     const foldable = node.children.length > 0 || !!node.hidden?.length;
     const open = toggled.get(node) ?? true;
     out.push({ kind: "call", node, depth, handle: calls.indexOf(node) + 1, open, foldable });
     for (const edge of node.edges ?? []) out.push({ kind: "edge", edge, depth: depth + 1 });
     if (!open) return;
-    for (const child of node.children) visit(child, depth + 1);
+    for (const child of node.children) visit(child, depth + 1, active);
     if (!node.hidden) return;
     const direct = node.hidden.reduce((sum, group) => sum + group.calls, 0);
     const shown = quickOpen.has(node);
@@ -166,11 +191,37 @@ const bar = (start: number, length: number, kind: string): string => {
   return `<div class="vbar2"><span class="${kind}" style="left:${left}%;width:${width}%"></span><i hidden></i></div>`;
 };
 
+function stepMarkup(group: ResolvedHumanSpan, open: boolean, pad: string): string {
+  const { index: id, span, effectiveStatus, start, dur, edges, failedEdges, totalCalls } = group;
+  const error = effectiveStatus === "error";
+  const http = edges ? `<span class="vtag io">${edges} HTTP${failedEdges ? ` (${failedEdges} failed)` : ""}</span>` : "";
+  const count = `<span class="vtag">${totalCalls} ${totalCalls === 1 ? "call" : "calls"}</span>`;
+  return `<div class="vrow vcall vstep" data-step="${id}">
+    <div class="vcell" ${pad}>
+      <div class="vtext">
+        <button type="button" class="vtoggle" data-unfold="${id}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${escape(span.title)}">${open ? "▾" : "▸"}</button>
+        <span class="dim">${formatHandles(span.calls)}</span><span class="vfn">${escape(span.title)}</span>
+        ${error ? '<span class="err">✗ error</span>' : ""}${http}${open ? "" : count}
+        ${!open && span.details ? '<span class="vtag">details</span>' : ""}
+      </div>
+      <div class="vdesc">${escape(span.description ?? "")}</div>
+    </div>
+    ${bar(start, dur, error ? "err" : edges ? "io" : "call")}<div class="vms">${ms(dur)}</div>
+  </div>`;
+}
+
 function drawTree(): void {
+  const showing = grouped && groups.length > 0;
+  tree.classList.toggle("grouped", showing);
+  const toggle = $('[data-action="group"]');
+  toggle.hidden = !groups.length;
+  toggle.textContent = showing ? "Raw calls" : `Grouped (${groups.length})`;
   rows = layout();
   tree.innerHTML = rows
     .map((row, i) => {
       const pad = `style="padding-left:${row.depth * 12}px"`;
+      if (row.kind === "step") return stepMarkup(row.group, row.open, pad);
+      if (row.kind === "note") return `<div class="vrow vdetails" ${pad}><p>${escape(row.text)}</p></div>`;
       if (row.kind === "edge") {
         const end = row.edge.tEnd ?? row.edge.tHeaders;
         const length = end === undefined ? 0 : end - row.edge.t0;
@@ -193,6 +244,53 @@ function drawTree(): void {
     })
     .join("");
   sync();
+}
+
+// Move each raw row into its own span. Keep the original tree interactive until
+// the switch, then animate the retired rows above the new layout without hit targets.
+function setGrouped(next: boolean): void {
+  if (grouped === next || !groups.length) return;
+  scroll.scrollTo(0, 0);
+  const previous = next ? rows.map((row, i) => {
+    const el = tree.children[i] as HTMLElement;
+    return { el, row, top: el.offsetTop, width: el.offsetWidth };
+  }) : [];
+  grouped = next;
+  expanded.clear();
+  toggled.clear();
+  drawTree();
+  if (reducedMotion()) return;
+  if (!next) {
+    tree.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: 250 });
+    return;
+  }
+  const ease = "cubic-bezier(.2,.8,.2,1)";
+  const destinations = groups.map((group, i) => {
+    const el = tree.querySelector<HTMLElement>(`[data-step="${group.index}"]`)!;
+    const delay = (groups.length - 1 - i) * 170;
+    el.animate([{ opacity: 0, transform: "translate(-14px, -3px)" }, { opacity: 1, transform: "none" }],
+      { duration: 460, delay: delay + 320, easing: ease, fill: "backwards" });
+    el.querySelector(".vbar2 span")!.animate([{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }],
+      { duration: 580, delay: delay + 420, easing: ease, fill: "backwards" });
+    return { group, delay, top: el.offsetTop + el.offsetHeight / 2 };
+  });
+  for (const { el, row, top, width } of previous) {
+    const dest = destinations.find(({ group }) =>
+      row.kind === "call" ? group.nodes.includes(row.node) :
+      row.kind === "edge" && group.nodes.some((node) => node.edges?.includes(row.edge)));
+    if (!dest) continue;
+    el.inert = true;
+    el.classList.add("vdepart");
+    el.style.cssText = `top:${top}px;width:${width}px`;
+    tree.append(el);
+    const move = `translate(16px, ${dest.top - top - el.offsetHeight / 2}px)`;
+    const animation = el.animate([
+      { opacity: 1, transform: "none" },
+      { opacity: 0.85, transform: move, offset: 0.65 },
+      { opacity: 0, transform: move + " scale(.75,.35)" },
+    ], { duration: 440, delay: dest.delay, easing: "ease-in-out", fill: "both" });
+    animation.onfinish = () => el.remove();
+  }
 }
 
 /** The calls and requests as bars across the trace's duration, by depth, under a ruler. */
@@ -225,20 +323,26 @@ function drawTimeline(): void {
   scrub.setAttribute("aria-valuemax", String(+total.toFixed(2)));
 }
 
+function isExpanded(): boolean {
+  return rows.every((r) => r.kind === "call" ? !r.foldable || r.open : r.kind === "quick" || r.kind === "step" ? r.open : true);
+}
+
 /** Brings everything drawn into line with what is picked, selected and typed. */
 function sync(): void {
   const running = (from: number, length: number): boolean => cursor !== null && cursor >= from && cursor <= from + length;
   const outside = (from: number, length: number): boolean => range !== null && (from + length < range[0] || from > range[1]);
   rows.forEach((row, i) => {
     const el = tree.children[i] as HTMLElement;
-    if (row.kind !== "call" && row.kind !== "edge") return;
-    const from = row.kind === "call" ? row.node.t : row.edge.t0;
-    const length = row.kind === "call" ? row.node.dur : Math.max((row.edge.tEnd ?? row.edge.tHeaders ?? row.edge.t0) - row.edge.t0, 0);
+    if (row.kind !== "call" && row.kind !== "edge" && row.kind !== "step") return;
+    const from = row.kind === "step" ? row.group.start : row.kind === "call" ? row.node.t : row.edge.t0;
+    const length = row.kind === "step" ? row.group.dur : row.kind === "call" ? row.node.dur : Math.max((row.edge.tEnd ?? row.edge.tHeaders ?? row.edge.t0) - row.edge.t0, 0);
+
     el.classList.toggle("now", running(from, length));
     el.classList.toggle("out", outside(from, length));
-    if (row.kind === "call") {
-      el.classList.toggle("picked", picked.includes(row.handle));
-      el.setAttribute("aria-selected", String(picked.includes(row.handle)));
+    if (row.kind !== "edge") {
+      const selected = row.kind === "call" ? picked.includes(row.handle) : row.group.span.calls.every((n) => picked.includes(n));
+      el.classList.toggle("picked", selected);
+      el.setAttribute("aria-selected", String(selected));
     }
     const line = el.querySelector<HTMLElement>(".vbar2 i")!;
     line.hidden = cursor === null;
@@ -255,9 +359,10 @@ function sync(): void {
   if (range) [band.style.left, band.style.width] = [`${(range[0] / total) * 100}%`, `${((range[1] - range[0]) / total) * 100}%`];
   axis.innerHTML = range
     ? `<span class="vselected">Selected ${ms(range[0])} to ${ms(range[1])}<button type="button" class="vclear" data-clear="range" aria-label="Clear the selected time" title="Clear the selected time">×</button></span>`
+    : grouped && groups.length ? `<span>${calls.length} calls → ${groups.length} spans · ▸ expand · Click to pick</span>`
     : `<span class="vchip vhighlight"><kbd>${MOD}</kbd> drag to highlight</span><span class="vchip"><kbd>Click</kbd> pick</span><span class="vchip"><kbd>Shift</kbd> range</span>`;
 
-  const allExpanded = rows.every((r) => (r.kind === "call" ? !r.foldable || r.open : r.kind === "quick" ? r.open : true));
+  const allExpanded = isExpanded();
   $('[data-action="expand"]').textContent = allExpanded ? "Collapse" : "Expand all";
   $('[data-action="clear"]').hidden = !picked.length && !range;
 
@@ -295,6 +400,10 @@ function open(next: number): void {
   index = next;
   record = TRACES[index]!;
   calls = numberedCalls(record);
+  groups = checkoutSpans(record);
+  expanded.clear();
+  scroll.scrollTo(0, 0);
+  detailOpen = false;
   total = Math.max(span(record.tree), 0.01);
   [picked, cursor, range, anchor] = [[], null, null, undefined];
   toggled = new Map();
@@ -313,19 +422,22 @@ function open(next: number): void {
 }
 
 /** A click picks one call; with Cmd or Ctrl it adds or removes one; with Shift it picks every call shown from the last one clicked to this one. */
-function pick(handle: number, keys: Keys): void {
+function pick(handles: number[], keys: Keys): void {
   range = null;
   if (keys.shiftKey && anchor !== undefined) {
-    const shown = rows.flatMap((row) => (row.kind === "call" ? [row.handle] : []));
-    const [from, to] = [shown.indexOf(anchor), shown.indexOf(handle)].sort((a, b) => a - b) as [number, number];
-    if (from >= 0) {
-      picked = shown.slice(from, to + 1);
+    const shown = [...new Set(rows.flatMap((r) => r.kind === "call" ? [r.handle] : r.kind === "step" ? r.group.span.calls : []))];
+    const from = shown.indexOf(anchor);
+    const first = shown.indexOf(handles[0]!);
+    const last = shown.indexOf(handles.at(-1)!);
+    if (from >= 0 && first >= 0) {
+      picked = shown.slice(Math.min(from, first), Math.max(from, last) + 1);
       return sync();
     }
   }
-  anchor = handle;
-  if (keys.metaKey || keys.ctrlKey) picked = picked.includes(handle) ? picked.filter((h) => h !== handle) : [...picked, handle];
-  else picked = picked.length === 1 && picked[0] === handle ? [] : [handle];
+  anchor = handles[0];
+  const all = handles.every((h) => picked.includes(h));
+  if (keys.metaKey || keys.ctrlKey) picked = all ? picked.filter((h) => !handles.includes(h)) : [...new Set([...picked, ...handles])];
+  else picked = all && picked.length === handles.length ? [] : [...handles];
   sync();
 }
 
@@ -347,9 +459,12 @@ function drag(from: Point, to: Point, base: number[]): void {
   const [left, right] = [Math.min(from.x, to.x), Math.max(from.x, to.x)];
   const [top, bottom] = [Math.min(from.y, to.y), Math.max(from.y, to.y)];
   const touched: number[] = [];
-  for (const row of tree.querySelectorAll<HTMLElement>("[data-handle]")) {
+  for (const row of tree.querySelectorAll<HTMLElement>("[data-handle]:not(.vdepart), [data-step]")) {
     const r = row.getBoundingClientRect();
-    if (r.bottom > top && r.top < bottom && r.right > left && r.left < right) touched.push(Number(row.dataset.handle));
+    if (r.bottom > top && r.top < bottom && r.right > left && r.left < right) {
+      if (row.dataset.step) touched.push(...groups[Number(row.dataset.step) - 1]!.span.calls);
+      else touched.push(Number(row.dataset.handle));
+    }
   }
   picked = [...new Set([...base, ...touched])];
   const frame = win.getBoundingClientRect();
@@ -370,12 +485,23 @@ function flash(state: "yes" | "failed"): void {
 // The visitor's own hands, as in the viewer.
 nav.addEventListener("click", (e) => {
   const item = (e.target as Element).closest<HTMLElement>("[data-trace]");
-  if (item) open(Number(item.dataset.trace));
+  if (item) {
+    if (question.value === QUESTION) question.value = "";
+    open(Number(item.dataset.trace));
+  }
 });
 /** Set by the click that ends a dragged box, which is not a click on a row. */
 let justDragged = false;
 tree.addEventListener("click", (e) => {
   const target = e.target as Element;
+  const unfold = target.closest<HTMLElement>("[data-unfold]");
+  if (unfold) {
+    const id = Number(unfold.dataset.unfold);
+    if (!expanded.delete(id)) expanded.add(id);
+    drawTree();
+    tree.querySelector<HTMLElement>(`[data-unfold="${id}"]`)!.focus({ preventScroll: true });
+    return;
+  }
   const fold = target.closest<HTMLElement>("[data-toggle]");
   const quick = target.closest<HTMLElement>("[data-quick]");
   if (fold) {
@@ -390,15 +516,29 @@ tree.addEventListener("click", (e) => {
     return drawTree();
   }
   const call = target.closest<HTMLElement>("[data-handle]");
-  if (call && !justDragged) pick(Number(call.dataset.handle), e);
+  const step = target.closest<HTMLElement>("[data-step]");
+  if (justDragged) return;
+  if (step) pick(groups[Number(step.dataset.step) - 1]!.span.calls, e);
+  else if (call) pick([Number(call.dataset.handle)], e);
 });
 // Shift-click and Cmd-click pick; they do not select text.
 tree.addEventListener("mousedown", (e) => (e.shiftKey || e.metaKey || e.ctrlKey) && e.preventDefault());
 root.addEventListener("click", (e) => {
   const target = e.target as Element;
   const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
+  if (action === "group") {
+    halt();
+    setGrouped(!grouped);
+    return;
+  }
   if (action === "expand") {
-    const allExpanded = rows.every((r) => (r.kind === "call" ? !r.foldable || r.open : r.kind === "quick" ? r.open : true));
+    const allExpanded = isExpanded();
+    if (grouped && groups.length) {
+      expanded.clear();
+      toggled.clear();
+      if (!allExpanded) groups.forEach((g) => expanded.add(g.index));
+      return drawTree();
+    }
     const walk = (n: TraceNode): void => {
       if (n.children.length || n.hidden?.length) toggled.set(n, !allExpanded);
       if (n.hidden?.length) {
@@ -418,6 +558,7 @@ root.addEventListener("click", (e) => {
   }
   if (action === "replay") {
     halt();
+    grouped = false;
     open(TRACES.length - 1);
     question.value = "";
     sync();
@@ -524,8 +665,10 @@ addEventListener("blur", () => setMod(false));
 
 /** True while the pointer is showing how it works; false from the first thing the visitor does. */
 let auto = false;
+let generation = 0;
 const halted = new Error("the visitor took over");
 const halt = (): void => {
+  generation++;
   if (!auto) return;
   auto = false;
   pointer.classList.remove("on", "down", "cmd");
@@ -552,17 +695,19 @@ const inWindow = (p: Point): Point => {
 };
 /** The pointer goes on only while the visitor has not taken over. */
 const step = async (waits: Promise<void>): Promise<void> => {
+  const run = generation;
   await waits;
-  if (!auto) throw halted;
+  if (!auto || run !== generation) throw halted;
 };
 /** Moves the pointer to a point over `ms`, easing in and out unless it is to move evenly. */
 const glide = (to: Point, ms: number, during?: (at: Point) => void, even = false): Promise<void> =>
   step(
     new Promise((done) => {
+      const run = generation;
       const from = at;
       const began = performance.now();
       const frame = (now: number): void => {
-        if (!auto) return done();
+        if (!auto || run !== generation) return done();
         const k = Math.min((now - began) / ms, 1);
         const eased = even ? k : k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
         put({ x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased });
@@ -581,42 +726,43 @@ const press = async (): Promise<void> => {
 
 /**
  * The pointer scrubs along the timeline of the failed checkout, drags a box over the cart that was
- * loaded and the charge that failed, types a question and copies the message. It writes nothing
- * to the clipboard: only the visitor's own click does.
+ * loaded and the charge that failed, types a question, then groups the recorded calls.
  */
 async function demonstrate(immediate = false): Promise<void> {
-  if (!immediate && reducedMotion()) {
+  if (reducedMotion()) {
+    grouped = true;
     picked = SHOWN;
     question.value = QUESTION;
-    return sync();
+    return drawTree();
   }
-  if (!immediate) await whenSeen(root);
+  if (!immediate) {
+    await whenSeen(win);
+    if (generation) return;
+  }
   auto = true;
   await step(wait(immediate ? 150 : 500));
   put(within(strip, 0.02, 0.6));
   pointer.classList.add("on");
-  await step(wait(450));
-  await glide(within(strip, 0.72, 0.6), 2200, (p) => ((cursor = timeAt(inWindow(p).x)), sync()), true);
-  await step(wait(450));
+  await step(wait(180));
+  await glide(within(strip, 0.72, 0.6), 1000, (p) => ((cursor = timeAt(inWindow(p).x)), sync()), true);
+  cursor = null;
+  sync();
 
   const first = tree.querySelector(`[data-handle="${SHOWN[0]}"]`)!;
   const last = tree.querySelector(`[data-handle="${SHOWN.at(-1)}"]`)!;
   const wide = scroll.getBoundingClientRect().width;
   const from = { x: within(scroll, 0, 0).x + Math.min(96, wide * 0.25), y: within(first, 0, 0.3).y };
   const to = { x: within(scroll, 0, 0).x + Math.min(wide - 28, 430), y: within(last, 0, 0.75).y };
-  await glide(from, 650);
-  await step(wait(200));
+  await glide(from, 400);
   pointer.classList.add("down", "cmd");
   win.classList.add("modheld");
   await step(wait(250));
-  await glide(to, 900, (p) => drag(inWindow(from), inWindow(p), []));
-  await step(wait(450));
+  await glide(to, 600, (p) => drag(inWindow(from), inWindow(p), []));
+  await step(wait(200));
   pointer.classList.remove("down", "cmd");
   win.classList.remove("modheld");
   box.hidden = true;
-  await step(wait(500));
-
-  await glide(within(question, 0.15, 0.5), 600);
+  await glide(within(question, 0.15, 0.5), 400);
   await press();
   askline.classList.add("vfocus");
   for (const key of QUESTION) {
@@ -626,10 +772,9 @@ async function demonstrate(immediate = false): Promise<void> {
   }
   await step(wait(350));
   askline.classList.remove("vfocus");
-  await glide(within($(".vprimary"), 0.5, 0.55), 500);
+  await glide(within($('[data-action="group"]'), 0.5, 0.5), 550);
   await press();
-  flash("yes");
-  await step(wait(1400));
+  setGrouped(true);
   halt();
 }
 

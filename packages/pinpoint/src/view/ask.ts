@@ -1,5 +1,5 @@
 import type { TraceRecord } from "../types.ts";
-import { headline } from "./shared.ts";
+import { headline, where as sourceLocation } from "./shared.ts";
 import { numberedCalls } from "./tree.ts";
 
 export interface AskOptions {
@@ -37,8 +37,9 @@ export function renderAsk(record: TraceRecord, options: AskOptions): string {
   const picked = [...new Set(options.calls ?? [])].filter((n) => calls[n - 1]).sort((x, y) => x - y);
   if (picked.length) {
     const label = (n: number): string => {
-      const name = calls[n - 1]?.fn.name;
-      return name && picked.length <= 3 ? `#${n} (${name})` : `#${n}`;
+      const call = calls[n - 1]!;
+      const detail = [call.fn.name, sourceLocation(call)].filter(Boolean).join(" at ");
+      return detail ? `#${n} (${detail})` : `#${n}`;
     };
     const names = picked.map(label);
     const which = picked.length === 1 ? `call ${names[0]}` : `calls ${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

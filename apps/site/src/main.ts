@@ -600,13 +600,42 @@ buttons.forEach((button, i) =>
 );
 void play(EXAMPLES[0]!);
 
-// Each command box copies its own command.
-for (const copy of document.querySelectorAll<HTMLButtonElement>(".copy")) {
-  copy.addEventListener("click", () => {
-    const code = copy.parentElement!.querySelector("code")!.textContent;
-    void navigator.clipboard.writeText(code).then(() => {
-      copy.classList.add("copied");
-      setTimeout(() => copy.classList.remove("copied"), 1500);
-    });
+const install = document.getElementById("install")!;
+const managers = document.querySelectorAll<HTMLInputElement>(".managers input");
+for (const manager of managers) {
+  const select = () => {
+    install.textContent = `${manager.value} -D usepinpoint`;
+    install.dispatchEvent(new Event("change"));
+  };
+  if (manager.checked) select();
+  manager.addEventListener("change", select);
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+  const target = document.getElementById(button.dataset.copy!)!;
+  const label = button.querySelector("span");
+  const original = label?.textContent ?? button.getAttribute("aria-label")!;
+  let reset: number;
+  const restore = () => {
+    clearTimeout(reset);
+    button.classList.remove("copied");
+    if (label) label.textContent = original;
+    else button.setAttribute("aria-label", original);
+  };
+  target.addEventListener("change", restore);
+  button.addEventListener("click", async () => {
+    const text = target.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (target.textContent !== text) return;
+      if (label) label.textContent = "Copied!";
+      else button.setAttribute("aria-label", "Copied!");
+      button.classList.add("copied");
+      clearTimeout(reset);
+      reset = window.setTimeout(restore, 1600);
+    } catch {
+      target.scrollIntoView({ block: "center" });
+      window.getSelection()?.selectAllChildren(target);
+    }
   });
 }

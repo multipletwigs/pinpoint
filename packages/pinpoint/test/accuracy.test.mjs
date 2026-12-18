@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { readConfig } from "../dist/config.js";
 import { createRuntime } from "../dist/runtime.js";
 import { shiftMappings } from "../dist/sourcemap.js";
-import { numberedCalls, openTraces, renderDiff, renderFind, renderList, renderTop, selectTraces, tracesFromText } from "../dist/view/index.js";
+import { numberedCalls, openTraces, renderAsk, renderDiff, renderFind, renderList, renderTop, selectTraces, tracesFromText } from "../dist/view/index.js";
 
 const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
@@ -146,6 +146,22 @@ test("shiftMappings preserves fields 1..4 and shifts generated columns accuratel
       assert.deepEqual(nSegs[s].slice(1), oSegs[s].slice(1));
     }
   }
+});
+
+test("agent prompts include source locations for every selected call that has one", () => {
+  const call = (name, file, line, children = []) => ({ fn: { name, file, line }, children });
+  const record = {
+    wall: "2026-12-14T15:04:49.038Z",
+    startup: true,
+    tree: call("startup", "", 0, [
+      call("checkout", "server.ts", 7),
+      call("loadCart", "src/db.ts", 34),
+      call("chargeCard", "server.ts", 14),
+    ]),
+  };
+  const ask = (calls) => renderAsk(record, { trace: 3, calls });
+  assert.ok(ask([3, 4]).includes("calls #3 (loadCart at src/db.ts:34) and #4 (chargeCard at server.ts:14)"));
+  assert.ok(ask([1, 2, 3, 4]).includes("#1 (startup), #2 (checkout at server.ts:7), #3 (loadCart at src/db.ts:34) and #4 (chargeCard at server.ts:14)"));
 });
 
 test("renderFind matches inbound URLs and quoted text, and renderList --last reads only the tail", (t) => {

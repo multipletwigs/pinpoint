@@ -55,6 +55,14 @@ Look at the trace before reasoning from source code. Every request, timer tick, 
    - Do not guess without a trace; tell the user if the app is not recording.
 5. **Run `pinpoint --help` once** before first use — it documents every flag and notation.
 
+## Explain a flow
+
+Start with what happened in plain English. For each relevant trace, inspect `pinpoint show <trace>` and use `pinpoint call <trace> <n>` to check the values that explain each step.
+
+Group related calls into named spans such as “Load cart” and “Apply discount”. Run `pinpoint human --help` for the JSON format, then pipe the JSON into `pinpoint human <trace>`. Give each span a short description and put supporting evidence in `details`. Use only call numbers from that trace.
+
+Verify the saved steps with `pinpoint human <trace> --expand all`. Users can expand them in `pinpoint view <trace>`. If a flow spans multiple traces, explain how they connect using recorded evidence such as a shared order ID. Cite trace and call numbers, arguments and results, and flag anything the recording leaves uncertain.
+
 ## Commands
 
 | Command | Purpose |
@@ -62,6 +70,7 @@ Look at the trace before reasoning from source code. Every request, timer tick, 
 | `pinpoint run <cmd> [args...]` | Start any Node.js or Go command with recording enabled (`pnpm dev`, `go run .`, `go test ./...`, `air`, `node script.ts`). |
 | `pinpoint list [--last <n>] [--since <t>] [--app <name>]` | One numbered line per trace (`<n> <time> <app> <what> <kept>/<total> calls <ms>`). |
 | `pinpoint show [<trace>] [--under <n>] [--fn <names>] [--io] [--all]` | Compact call tree. `<trace>` is a trace number, URL/name substring, or `last`. |
+| `pinpoint human <trace> [--expand all]` | Save named spans from JSON on stdin or read the saved steps and their underlying calls. |
 | `pinpoint call [<trace>] <n> [--only args\|result\|io] [--max <chars>]` | Full nested arguments, return/error, and request/response bodies for call `#n`. |
 | `pinpoint find <text> [<trace>]` | Locate any ID, URL, payload, or value across traces. |
 | `pinpoint top [<trace>] [--dirs] [--callers <name>] [--without <names>]` | Call counts per function or directory and what fanned them out. |
