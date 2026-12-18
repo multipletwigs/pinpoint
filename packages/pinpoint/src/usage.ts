@@ -117,7 +117,8 @@ const SECTIONS: Record<string, string> = {
       }
       EOF
     Each span's "calls" accepts numbers, "#n", or ranges ("1-5"). Timing, errors and HTTP
-    counts are computed from the real calls; "status" ("ok" | "warn" | "error") is optional.
+    counts are computed from the real calls; "status" ("ok" | "warn" | "error") and multi-line
+    "details" (shown on --expand and when expanded/selected in "pinpoint view") are optional.
     --expand  unfold span #n (e.g. --expand 2, --expand 1,3, or --expand all) into raw calls
     --json    pass the JSON batch directly instead of stdin
     --clear   remove the saved human view for this trace`,

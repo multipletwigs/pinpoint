@@ -154,8 +154,10 @@ export type HumanSpanStatus = "ok" | "warn" | "error";
 export interface HumanSpan {
   /** Short plain-English label describing what this section does. */
   title: string;
-  /** Optional 1–2 sentence explanation of key values, decisions, or failures. */
+  /** Optional 1-line summary shown directly on the span row. */
   description?: string;
+  /** Optional longer multi-line explanation (root cause, key values, walkthrough) shown when expanded or inspected. */
+  details?: string;
   /** Sorted, deduplicated 1-based call handles belonging to this span. */
   calls: number[];
   /** Optional status override; errors and failed HTTP requests are also inferred from underlying calls. */

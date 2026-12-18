@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
-import { chainArgs, insideNames, numberedCalls, type Edge, type Hidden, type TraceNode, type TraceRecord } from 'usepinpoint/browser'
+import {
+  chainArgs,
+  formatHandles,
+  insideNames,
+  numberedCalls,
+  resolveHumanSpans,
+  type Edge,
+  type Hidden,
+  type HumanView,
+  type ResolvedHumanSpan,
+  type TraceNode,
+  type TraceRecord,
+} from 'usepinpoint/browser'
 
 /** One line of the tree as drawn. */
 type Row =
+  | { kind: 'span'; span: ResolvedHumanSpan; depth: number; open: boolean; match: boolean }
+  | { kind: 'note'; text: string; depth: number }
   | { kind: 'call'; node: TraceNode; depth: number; handle: number; open: boolean; foldable: boolean; match: boolean; refold?: number }
   /** Calls that each only called the next, on one line: `a › b › c`. */
   | { kind: 'chain'; nodes: TraceNode[]; depth: number; counted: number; match: boolean }
@@ -42,31 +56,62 @@ const nameClass = (name: string) => (BUILT_IN.test(name) || name === '<anon>' ? 
 const nameTitle = (name: string) => (BUILT_IN.test(name) ? `A callback passed to ${name.replace(/(\(.*\))?→$/, '')}` : undefined)
 
 /** Does this call, or anything written under it, match the filter? */
-function matchesBelow(n: TraceNode, query: string): boolean {
-  return named(n.fn, query) || !!n.hidden?.some((h) => named(h.fn, query)) || n.children.some((c) => matchesBelow(c, query))
+function matchesBelow(n: TraceNode, query: string, nodeToSpan?: Map<TraceNode, ResolvedHumanSpan>): boolean {
+  const s = nodeToSpan?.get(n)
+  if (s && `${s.span.title} ${s.span.description ?? ''} ${s.span.details ?? ''}`.toLowerCase().includes(query)) return true
+  return named(n.fn, query) || !!n.hidden?.some((h) => named(h.fn, query)) || n.children.some((c) => matchesBelow(c, query, nodeToSpan))
 }
 
 /** A call that did nothing visible itself: one written call under it, no request, no error. The same test `pinpoint show` folds by. */
-const passesThrough = (n: TraceNode): boolean => n.children.length === 1 && !n.edges?.length && n.err === undefined && !n.open && !n.late && !n.dropped && !n.waited
+const passesThrough = (n: TraceNode, owner?: ResolvedHumanSpan, nodeToSpan?: Map<TraceNode, ResolvedHumanSpan>): boolean =>
+  n.children.length === 1 &&
+  !n.edges?.length &&
+  n.err === undefined &&
+  !n.open &&
+  !n.late &&
+  !n.dropped &&
+  !n.waited &&
+  (!nodeToSpan || nodeToSpan.get(n) === owner)
 
-/** The calls from `n` down that each only called the next; one call when `n` starts no such run. */
-function chainFrom(n: TraceNode): TraceNode[] {
+/** The calls from `n` down that each only called the next (staying within the same span boundary); one call when `n` starts no such run. */
+function chainFrom(n: TraceNode, owner?: ResolvedHumanSpan, nodeToSpan?: Map<TraceNode, ResolvedHumanSpan>): TraceNode[] {
   const chain = [n]
-  if (!passesThrough(n)) return chain
-  for (let last = n; passesThrough(last) && passesThrough(last.children[0]!); ) chain.push((last = last.children[0]!))
+  if (!passesThrough(n, owner, nodeToSpan)) return chain
+  for (let last = n; passesThrough(last, owner, nodeToSpan) && passesThrough(last.children[0]!, owner, nodeToSpan); ) {
+    chain.push((last = last.children[0]!))
+  }
   return chain
 }
 
 /**
- * Flattens a trace into the rows to draw. A run of calls that each only called the next is one
- * row unless it was unfolded. A call is open if the user said so; otherwise (with a filter) if it
- * has a match under it; otherwise always: what was written in full is already the short list. Expanded opens every
- * run up as well.
+ * Flattens a trace into the rows to draw, preserving the full call-tree hierarchy.
+ * When `spans` is provided, calls belonging to a generated span are folded in-place into that
+ * span row at its exact depth in the tree; child spans and ungrouped calls stay nested under
+ * their real callers, and expanding a span unfolds its own calls inline.
  */
-function layout(tree: TraceNode, handles: Map<TraceNode, number>, toggled: Map<TraceNode, boolean>, unfolded: Set<TraceNode>, quickOpen: Set<TraceNode>, query: string, expanded: boolean): Row[] {
+function layout(
+  tree: TraceNode,
+  handles: Map<TraceNode, number>,
+  toggled: Map<TraceNode, boolean>,
+  unfolded: Set<TraceNode>,
+  quickOpen: Set<TraceNode>,
+  query: string,
+  expanded: boolean,
+  spans?: ResolvedHumanSpan[],
+  spanToggled?: Map<number, boolean>,
+): Row[] {
   const rows: Row[] = []
-  const visit = (node: TraceNode, depth: number, visible: boolean, inChain = false) => {
-    const chain = inChain ? [node] : chainFrom(node)
+  const nodeToSpan = spans ? new Map<TraceNode, ResolvedHumanSpan>() : undefined
+  if (spans && nodeToSpan) {
+    for (const s of spans) {
+      for (const n of s.nodes) if (!nodeToSpan.has(n)) nodeToSpan.set(n, s)
+    }
+  }
+  const renderedSpans = new Set<number>()
+
+  /** Emits a real call node (either ungrouped, or inside an expanded `activeSpan`). */
+  const visitCall = (node: TraceNode, depth: number, visible: boolean, inChain = false, activeSpan?: ResolvedHumanSpan) => {
+    const chain = inChain ? [node] : chainFrom(node, activeSpan, nodeToSpan)
     // Expanded, every run is opened up and `unfolded` holds the ones folded back by hand.
     if (chain.length > 1 && unfolded.has(node) === expanded) {
       if (visible) {
@@ -74,11 +119,11 @@ function layout(tree: TraceNode, handles: Map<TraceNode, number>, toggled: Map<T
         for (const c of chain) counted += c.hiddenCalls ?? 0
         rows.push({ kind: 'chain', nodes: chain, depth, counted, match: chain.some((c) => named(c.fn, query)) })
       }
-      visit(chain.at(-1)!.children[0]!, depth + 1, visible)
+      visit(chain.at(-1)!.children[0]!, depth + 1, visible, activeSpan)
       return
     }
     const foldable = node.children.length > 0 || !!node.hidden?.length
-    const byDefault = query ? node.children.some((c) => matchesBelow(c, query)) || !!node.hidden?.some((h) => named(h.fn, query)) : true
+    const byDefault = query ? node.children.some((c) => matchesBelow(c, query, nodeToSpan)) || !!node.hidden?.some((h) => named(h.fn, query)) : true
     // Inside an unfolded run every call is shown, at one depth: they are the same line opened up.
     const open = chain.length > 1 || inChain ? true : (toggled.get(node) ?? byDefault)
     if (visible) {
@@ -100,13 +145,41 @@ function layout(tree: TraceNode, handles: Map<TraceNode, number>, toggled: Map<T
     if (chain.length > 1) {
       // An unfolded run: each call on its own line at this depth, then the call the run leads to.
       counted()
-      for (const c of chain.slice(1)) visit(c, depth, visible, true)
-      visit(chain.at(-1)!.children[0]!, depth + 1, visible)
+      for (const c of chain.slice(1)) visitCall(c, depth, visible, true, activeSpan)
+      visit(chain.at(-1)!.children[0]!, depth + 1, visible, activeSpan)
       return
     }
-    if (!inChain) for (const child of node.children) visit(child, depth + 1, visible && open)
+    if (!inChain) for (const child of node.children) visit(child, depth + 1, visible && open, activeSpan)
     counted()
   }
+
+  /** Walks the real call tree, folding any encountered span in-place at its true tree depth. */
+  const visit = (node: TraceNode, depth: number, visible: boolean, activeSpan?: ResolvedHumanSpan) => {
+    const owner = nodeToSpan?.get(node)
+    if (owner && owner !== activeSpan) {
+      if (renderedSpans.has(owner.index)) return
+      renderedSpans.add(owner.index)
+      const textMatch = query !== '' && `${owner.span.title} ${owner.span.description ?? ''} ${owner.span.details ?? ''}`.toLowerCase().includes(query)
+      const detailsMatch = query !== '' && !!owner.span.details?.toLowerCase().includes(query)
+      const childMatch = query !== '' && owner.nodes.some((n) => named(n.fn, query) || !!n.hidden?.some((h) => named(h.fn, query)))
+      const open = spanToggled?.get(owner.index) ?? (expanded || childMatch || detailsMatch)
+      if (visible) rows.push({ kind: 'span', span: owner, depth, open, match: textMatch })
+      if (open) {
+        if (visible && owner.span.details) rows.push({ kind: 'note', text: owner.span.details, depth: depth + 1 })
+        // Expanded: draw the span's own calls indented beneath it; calls exiting the span remain under their true callers.
+        for (const root of owner.roots) visitCall(root, depth + 1, visible, false, owner)
+      } else {
+        // Collapsed: keep child spans and child calls outside this span nested at depth + 1 so the tree stays intact.
+        const owned = new Set(owner.nodes)
+        for (const n of owner.nodes) {
+          for (const c of n.children) if (!owned.has(c)) visit(c, depth + 1, visible, undefined)
+        }
+      }
+      return
+    }
+    visitCall(node, depth, visible, false, activeSpan)
+  }
+
   visit(tree, 0, true)
   return rows
 }
@@ -249,11 +322,32 @@ function callsWithin(tree: TraceNode, handles: Map<TraceNode, number>, [from, to
   return found
 }
 
-export function Tree({ record, query, picked, onPick }: { record: TraceRecord; query: string; picked: number[]; onPick: (handles: number[]) => void }) {
+export function Tree({
+  record,
+  human,
+  grouped,
+  onToggleGrouped,
+  onCopyGroupPrompt,
+  groupCopied,
+  query,
+  picked,
+  onPick,
+}: {
+  record: TraceRecord
+  human?: HumanView | null
+  grouped?: boolean
+  onToggleGrouped?: () => void
+  onCopyGroupPrompt?: () => void
+  groupCopied?: boolean
+  query: string
+  picked: number[]
+  onPick: (handles: number[]) => void
+}) {
   const [toggled, setToggled] = useState(() => new Map<TraceNode, boolean>())
+  const [spanToggled, setSpanToggled] = useState(() => new Map<number, boolean>())
   const [unfolded, setUnfolded] = useState(() => new Set<TraceNode>())
   const [quickOpen, setQuickOpen] = useState(() => new Set<TraceNode>())
-  // Expanded, every chain is one call a line.
+  // Expanded, every span and chain is opened up.
   const [expanded, setExpanded] = useState(false)
   const [cursor, setCursor] = useState<number | null>(null)
   const [range, setRange] = useState<[number, number] | null>(null)
@@ -267,9 +361,15 @@ export function Tree({ record, query, picked, onPick }: { record: TraceRecord; q
   const lasso = useRef<{ x: number; y: number; base: number[]; moved: boolean } | null>(null)
   const justDragged = useRef(false)
   const handles = useMemo(() => new Map(numberedCalls(record).map((n, i) => [n, i + 1])), [record])
-  const rows = useMemo(() => layout(record.tree, handles, toggled, unfolded, quickOpen, query, expanded), [record, handles, toggled, unfolded, quickOpen, query, expanded])
+  const showGrouped = Boolean(human && grouped)
+  const resolvedSpans = useMemo(() => (showGrouped && human ? resolveHumanSpans(record, human) : undefined), [record, human, showGrouped])
+  const rows = useMemo(
+    () => layout(record.tree, handles, toggled, unfolded, quickOpen, query, expanded, resolvedSpans, spanToggled),
+    [record, handles, toggled, unfolded, quickOpen, query, expanded, resolvedSpans, spanToggled],
+  )
   const total = useMemo(() => Math.max(span(record.tree), 0.01), [record])
   const toggle = (node: TraceNode, open: boolean) => setToggled((old) => new Map(old).set(node, !open))
+  const toggleSpan = (index: number, open: boolean) => setSpanToggled((old) => new Map(old).set(index, !open))
   const fold = (node: TraceNode, folded: boolean) =>
     setUnfolded((old) => {
       const next = new Set(old)
@@ -285,13 +385,38 @@ export function Tree({ record, query, picked, onPick }: { record: TraceRecord; q
     if (justDragged.current) return
     setRange(null)
     if (e.shiftKey && anchor.current !== undefined) {
-      const shown = rows.flatMap((row) => (row.kind === 'call' ? [row.handle] : row.kind === 'chain' ? row.nodes.map((n) => handles.get(n)!) : []))
+      const shown = rows.flatMap((row) =>
+        row.kind === 'call' ? [row.handle] : row.kind === 'chain' ? row.nodes.map((n) => handles.get(n)!) : row.kind === 'span' ? row.span.span.calls : [],
+      )
       const [from, to] = [shown.indexOf(anchor.current), shown.indexOf(handle)].sort((a, b) => a - b) as [number, number]
-      if (from >= 0) return onPick(shown.slice(from, to + 1))
+      if (from >= 0) return onPick([...new Set(shown.slice(from, to + 1))])
     }
     anchor.current = handle
     if (e.metaKey || e.ctrlKey) onPick(picked.includes(handle) ? picked.filter((h) => h !== handle) : [...picked, handle])
     else onPick(picked.length === 1 && picked[0] === handle ? [] : [handle])
+  }
+
+  /** Clicking a grouped span row picks all calls in that span (Cmd/Ctrl adds or removes the span). */
+  const pickSpan = (s: ResolvedHumanSpan, e: MouseEvent) => {
+    if (justDragged.current) return
+    setRange(null)
+    const spanCalls = s.span.calls
+    const firstHandle = spanCalls[0]
+    if (e.shiftKey && anchor.current !== undefined && firstHandle !== undefined) {
+      const shown = rows.flatMap((row) =>
+        row.kind === 'call' ? [row.handle] : row.kind === 'chain' ? row.nodes.map((n) => handles.get(n)!) : row.kind === 'span' ? row.span.span.calls : [],
+      )
+      const [from, to] = [shown.indexOf(anchor.current), shown.lastIndexOf(spanCalls.at(-1)!)].sort((a, b) => a - b) as [number, number]
+      if (from >= 0) return onPick([...new Set(shown.slice(from, to + 1))])
+    }
+    if (firstHandle !== undefined) anchor.current = firstHandle
+    if (e.metaKey || e.ctrlKey) {
+      const allIn = spanCalls.every((h) => picked.includes(h))
+      onPick(allIn ? picked.filter((h) => !spanCalls.includes(h)) : [...new Set([...picked, ...spanCalls])])
+    } else {
+      const same = picked.length === spanCalls.length && spanCalls.every((h, idx) => picked[idx] === h)
+      onPick(same ? [] : spanCalls)
+    }
   }
   const noSelect = (e: MouseEvent) => (e.shiftKey || e.metaKey || e.ctrlKey) && e.preventDefault()
 
@@ -335,9 +460,16 @@ export function Tree({ record, query, picked, onPick }: { record: TraceRecord; q
       const [left, right] = [Math.min(drag.x, e.clientX), Math.max(drag.x, e.clientX)]
       const [top, bottom] = [Math.min(drag.y, e.clientY), Math.max(drag.y, e.clientY)]
       const touched: number[] = []
-      for (const row of body.current.querySelectorAll<HTMLElement>('[data-handle]')) {
+      for (const row of body.current.querySelectorAll<HTMLElement>('[data-handle], [data-handles]')) {
         const box = row.getBoundingClientRect()
-        if (box.bottom > top && box.top < bottom && box.right > left && box.left < right) touched.push(Number(row.dataset.handle))
+        if (box.bottom > top && box.top < bottom && box.right > left && box.left < right) {
+          if (row.dataset.handles) {
+            for (const part of row.dataset.handles.split(',')) {
+              const n = Number(part)
+              if (Number.isInteger(n) && n >= 1) touched.push(n)
+            }
+          } else touched.push(Number(row.dataset.handle))
+        }
       }
       latest.current.onPick([...new Set([...drag.base, ...touched])])
       setMarquee({ left, top, width: right - left, height: bottom - top })
@@ -386,16 +518,38 @@ export function Tree({ record, query, picked, onPick }: { record: TraceRecord; q
   return (
     <>
       <Timeline record={record} total={total} cursor={cursor} range={range} onCursor={setCursor} onRange={selectRange}>
-        <button
-          className="expand"
-          title={expanded ? 'Fold each chain of calls into one line again' : 'Put each call of a chain on its own line'}
-          onClick={() => {
-            setExpanded(!expanded)
-            setToggled(new Map())
-            setUnfolded(new Set())
-          }}>
-          {expanded ? 'Collapse' : 'Expand all'}
-        </button>
+        <div className="axis-actions">
+          {human && onToggleGrouped ? (
+            <button
+              type="button"
+              className="expand"
+              title={showGrouped ? 'Show the ungrouped raw call tree' : `Group calls into ${human.spans.length} human-readable spans`}
+              onClick={onToggleGrouped}>
+              {showGrouped ? 'Raw calls' : `Grouped (${human.spans.length})`}
+            </button>
+          ) : (
+            onCopyGroupPrompt && (
+              <button
+                type="button"
+                className="expand"
+                title="Copy a prompt asking your coding agent to group this trace with pinpoint human"
+                onClick={onCopyGroupPrompt}>
+                {groupCopied ? 'Copied group prompt' : 'Group with agent'}
+              </button>
+            )
+          )}
+          <button
+            className="expand"
+            title={expanded ? 'Fold spans and chains back up' : 'Open every span and chain into individual calls'}
+            onClick={() => {
+              setExpanded(!expanded)
+              setToggled(new Map())
+              setSpanToggled(new Map())
+              setUnfolded(new Set())
+            }}>
+            {expanded ? 'Collapse' : 'Expand all'}
+          </button>
+        </div>
       </Timeline>
       {range && inRange > RANGE_PICKS && (
         <p className="where rangenote">
@@ -405,6 +559,58 @@ export function Tree({ record, query, picked, onPick }: { record: TraceRecord; q
       {marquee && <div className="marquee" style={marquee} />}
       <div className={marquee ? 'tree boxing' : 'tree'} ref={body}>
         {rows.map((row, i) => {
+          if (row.kind === 'span') {
+            const s = row.span
+            const allPicked = s.span.calls.length > 0 && s.span.calls.every((h) => picked.includes(h))
+            const barKind = s.effectiveStatus === 'error' ? 'err' : s.edges > 0 ? 'io' : 'call'
+            return (
+              <div
+                className={`row call span${row.match ? ' match' : ''}${allPicked ? ' picked' : ''}${running(s.start, s.dur) ? ' now' : ''}${outside(s.start, s.dur) ? ' out' : ''}${s.effectiveStatus === 'error' ? ' span-err' : s.effectiveStatus === 'warn' ? ' span-warn' : ''}`}
+                key={i}
+                data-handles={s.span.calls.join(',')}
+                onClick={(e) => pickSpan(s, e)}
+                onMouseDown={noSelect}
+                aria-selected={allPicked}>
+                <div className="span-cell" style={pad(row.depth)}>
+                  <div className="text">
+                    <button
+                      className="toggle"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        toggleSpan(s.index, row.open)
+                      }}
+                      aria-expanded={row.open}
+                      aria-label={row.open ? `Collapse ${s.span.title}` : `Expand ${s.span.title}`}>
+                      {row.open ? '▾' : '▸'}
+                    </button>
+                    <span className="handle">{formatHandles(s.span.calls)}</span>
+                    <span className="name span-title">{s.span.title}</span>
+                    {s.effectiveStatus === 'error' && <span className="err">✗ error</span>}
+                    {s.effectiveStatus === 'warn' && <span className="tag warn">warn</span>}
+                    {s.edges > 0 && <span className="tag io">{s.failedEdges > 0 ? `${s.edges} HTTP (${s.failedEdges} failed)` : `${s.edges} HTTP`}</span>}
+                    {!row.open && (
+                      <span className="tag">
+                        {s.totalCalls} {s.totalCalls === 1 ? 'call' : 'calls'}
+                      </span>
+                    )}
+                    {!row.open && s.span.details && <span className="tag">details</span>}
+                  </div>
+                  {s.span.description && <div className="span-sub">{s.span.description}</div>}
+                </div>
+                <Bar start={s.start} length={s.dur} total={total} kind={barKind} cursor={cursor} />
+                <div className="ms">{ms(s.dur)}</div>
+              </div>
+            )
+          }
+          if (row.kind === 'note') {
+            return (
+              <div className="row note" key={i}>
+                <div className="note-text" style={pad(row.depth)}>
+                  {row.text}
+                </div>
+              </div>
+            )
+          }
           if (row.kind === 'edge') {
             const end = row.edge.tEnd ?? row.edge.tHeaders
             const length = end === undefined ? 0 : end - row.edge.t0

@@ -64,7 +64,13 @@ test("pinpoint human saves spans via stdin, renders waterfall, expands, shows in
     summary: "SPRING10 applied a 10x discount (-$1000) and then chargeCard failed with 503.",
     spans: [
       { title: "Load cart", description: "Fetched cart 42 ($100 subtotal).", calls: ["2"] },
-      { title: "Apply SPRING10 discount", description: "findRate returned 10 instead of 0.10.", calls: ["3-4"], status: "warn" },
+      {
+        title: "Apply SPRING10 discount",
+        description: "findRate returned 10 instead of 0.10.",
+        details: "coupons.json stored SPRING10 as 10 instead of 0.10.\napplyDiscount computed 100 * (1 - 10) = -900.",
+        calls: ["3-4"],
+        status: "warn",
+      },
       { title: "Charge card", description: "POST /charge returned 503.", calls: [5] },
     ],
   });
@@ -81,13 +87,15 @@ test("pinpoint human saves spans via stdin, renders waterfall, expands, shows in
   assert.match(saved, /Saved 3 spans for trace 2 \(4\/5 calls covered; ungrouped: #1\)/);
   assert.ok(existsSync(humanPath(out)));
 
-  // Read back without stdin
+  // Read back without stdin (details stay hidden until --expand)
   const readBack = execFileSync(process.execPath, [cli, "human", "2", "--file", out], { encoding: "utf8" });
   assert.match(readBack, /\[2\] Apply SPRING10 discount/);
+  assert.doesNotMatch(readBack, /coupons\.json stored SPRING10/);
   assert.match(readBack, /Ungrouped calls: #1/);
 
-  // Expand span 2 inline
+  // Expand span 2 inline (shows multi-line details above raw calls)
   const expanded = execFileSync(process.execPath, [cli, "human", "2", "--expand", "2", "--file", out], { encoding: "utf8" });
+  assert.match(expanded, /coupons\.json stored SPRING10 as 10 instead of 0\.10/);
   assert.match(expanded, /#3 findRate coupons\.ts:12\("SPRING10"\) → 10/);
   assert.match(expanded, /#4 applyDiscount coupons\.ts:28\(100, 10\) → -900/);
 

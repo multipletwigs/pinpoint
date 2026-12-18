@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.jsonl
 *.jsonl.meta.json
+*.jsonl.human.json
+*.jsonl.control.json
 *.tsbuildinfo
 # Copied from the root README when the package is packed.
 packages/pinpoint/README.md

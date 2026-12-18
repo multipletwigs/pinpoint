@@ -80,6 +80,13 @@ export function parseHumanInput(input: unknown, record: TraceRecord): HumanView 
       const trimmed = rawDesc.trim();
       if (trimmed) description = trimmed;
     }
+    const rawDetails = obj.details ?? obj.detail ?? obj.explanation;
+    let details: string | undefined;
+    if (rawDetails !== undefined) {
+      if (typeof rawDetails !== "string") throw new Error(`span ${idx + 1} \`details\` must be a string`);
+      const trimmed = rawDetails.trim();
+      if (trimmed) details = trimmed;
+    }
     let status: HumanSpanStatus | undefined;
     if (obj.status !== undefined) {
       if (obj.status === "warning") status = "warn";
@@ -90,6 +97,7 @@ export function parseHumanInput(input: unknown, record: TraceRecord): HumanView 
     return {
       title,
       ...(description !== undefined ? { description } : {}),
+      ...(details !== undefined ? { details } : {}),
       calls: handles,
       ...(status !== undefined ? { status } : {}),
     };
@@ -270,6 +278,11 @@ export function renderHuman(record: TraceRecord, view: HumanView, options: Human
     out.push(`${left}${pad}  ${range.padStart(maxRange)}  ${dur.padStart(maxDur)}  ${pct.padStart(4)}  ${bar}`);
     if (r.span.description) out.push(`      ${r.span.description}`);
     if (expanded(r.index)) {
+      if (r.span.details) {
+        out.push("");
+        for (const line of r.span.details.split("\n")) out.push(line ? `      ${line}` : "");
+        out.push("");
+      }
       const inSpan = new Set(r.nodes);
       const printNode = (node: TraceNode, depth: number): void => {
         const indent = "      " + "  ".repeat(depth);
