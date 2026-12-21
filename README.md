@@ -2,7 +2,7 @@
 
 Show your agent what the code did. Pinpoint records a Node.js or Go process call by call (arguments, results, errors, timing and the HTTP requests it made) and prints it in a compact form written for an AI agent to read.
 
-Site: https://pinpoint-orpin.vercel.app
+Site: https://usepinpoint.dev
 
 ## Start
 

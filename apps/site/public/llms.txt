@@ -2,7 +2,7 @@
 
 > Zero-code-change runtime tracer for Node.js and Go. Records every function call (arguments, return value, error, timing) and outgoing HTTP request (with bodies) locally, and prints traces in a compact format written for AI coding agents to read.
 
-Site: https://pinpoint-orpin.vercel.app
+Site: https://usepinpoint.dev
 Source: https://github.com/multipletwigs/pinpoint
 npm: https://www.npmjs.com/package/usepinpoint
 Go module: `github.com/multipletwigs/pinpoint/packages/pinpoint-go`
