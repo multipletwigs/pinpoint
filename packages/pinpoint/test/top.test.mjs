@@ -126,3 +126,36 @@ test("top --by asks for file:line when a name belongs to several functions", (t)
   assert.deepEqual(rows(out), [[8, "filterEvent events.ts:30"], [2, "filterEvent watch.ts:5"]]);
   assert.match(top(file, "all", "--fn", "watch.ts:5", "--by", "result").out, /ran 2 times in 2 traces/);
 });
+
+test("top --callers names calls whose callers were not kept, instead of saying there are none", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pinpoint-top-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const out = path.join(dir, "traces.jsonl");
+  const lines = [];
+  const rt = createRuntime({ ...readConfig(), out, detail: "spine", minMs: 5 }, sites, stats, (line) => lines.push(line));
+  // routeEvent is kept (slow); filterEvent is counted under it, and calls encode-like work inside.
+  const h = rt.beginInbound({ method: "POST", url: "/orders/1" });
+  const root = rt.api.en(0, []);
+  const route = rt.api.en(1, []);
+  for (let q = 0; q < 5; q++) {
+    const f = rt.api.en(2, [{ type: "node.updated" }]);
+    const inner = rt.api.en(3, []);
+    rt.api.rv(inner, null);
+    rt.api.ex(inner);
+    rt.api.rv(f, null);
+    rt.api.ex(f);
+  }
+  for (const end = performance.now() + 6; performance.now() < end; );
+  rt.api.rv(route, null);
+  rt.api.ex(route);
+  rt.api.rv(root, null);
+  rt.api.ex(root);
+  rt.endInbound(h, 200);
+  rt.flushAll();
+  writeFileSync(out, `${lines.join("\n")}\n`);
+
+  const inner = top(out, "--callers", "watch.ts:5").out;
+  assert.match(inner, /watch\.ts:5 ran 5 times in this trace, all inside counted calls, so who called it was not kept\./);
+  assert.match(inner, /To see who calls watch\.ts:5: pinpoint detail full --url \/orders\/1, then run it again\./);
+  assert.match(top(out, "--callers", "filterEvent").out, /filterEvent ran 5 times, called by:/);
+});

@@ -53,6 +53,8 @@ export function renderTop(traces: TraceRecord | TraceRecord[], options: TopOptio
   let wantsDir = false;
   const rows = new Map<string, Row>();
   const callers = new Map<string, Row>();
+  /** Calls to the function `callers` names that ran inside counted calls, where no caller is kept. */
+  let callerUnknown = 0;
   const tally = (into: Map<string, Row>, label: string, calls: number, extra: number): void => {
     const row = into.get(label) ?? { label, calls: 0, extra: 0 };
     row.calls += calls;
@@ -63,7 +65,11 @@ export function renderTop(traces: TraceRecord | TraceRecord[], options: TopOptio
   const add = (fn: Site, caller: Site | undefined, calls: number, under: number): void => {
     if (options.dirs) tally(rows, dirOf(fn), calls, caller && dirOf(caller) !== dirOf(fn) ? calls : 0);
     else tally(rows, place(fn), calls, under);
-    if (wanted === undefined || !caller) return;
+    if (wanted === undefined) return;
+    if (!caller) {
+      if (siteMatches(fn, wanted) || inside(fn, wanted)) callerUnknown += calls;
+      return;
+    }
     if (siteMatches(fn, wanted)) tally(callers, place(caller), calls, calls + under);
     else if (inside(fn, wanted)) {
       wantsDir = true;
@@ -127,11 +133,13 @@ export function renderTop(traces: TraceRecord | TraceRecord[], options: TopOptio
   if (wanted !== undefined) {
     const found = [...callers.values()].sort((a, b) => b.extra - a.extra);
     const times = found.reduce((sum, r) => sum + r.calls, 0);
-    if (!found.length) out.push(wantsDir ? `nothing outside ${wanted} calls into it in ${where}` : `no call to ${wanted}, and no call into a directory of that name, is in ${where}`);
+    if (!found.length && callerUnknown) out.push(`${wanted} ran ${callerUnknown} times in ${where}, all inside counted calls, so who called it was not kept.`);
+    else if (!found.length) out.push(wantsDir ? `nothing outside ${wanted} calls into it in ${where}` : `no call to ${wanted}, and no call into a directory of that name, is in ${where}`);
     else {
       out.push(wantsDir ? `${wanted} was called into ${times} times from outside:` : `${wanted} ran ${times} times, called by:`);
       out.push(`${cell("times", 7)}  ${cell("calls set off", 13)}  ${wantsDir ? "caller  calls  function" : "caller"}`);
       print(found, (r) => `${cell(r.calls, 7)}  ${cell(r.extra, 13)}  ${r.label}`);
+      if (callerUnknown) out.push(`(+${callerUnknown} more inside counted calls, whose callers were not kept)`);
     }
   } else if (options.dirs) {
     out.push(`${cell("calls", 7)}  ${cell("entered", 7)}  ${cell("calls each entry", 16)}  directory`);
@@ -140,11 +148,10 @@ export function renderTop(traces: TraceRecord | TraceRecord[], options: TopOptio
     out.push(`${cell("calls", 7)}  ${cell("under each", 10)}  function`);
     print([...rows.values()].sort((a, b) => b.calls - a.calls), (r) => `${cell(r.calls, 7)}  ${cell(rate(r.extra / r.calls), 10)}  ${r.label}`);
   }
-  if (unnamed > 0) {
-    const inbound = records.length === 1 ? records[0]!.inbound : undefined;
-    const url = inbound ? ` --url ${inbound.url.split("?")[0]}` : "";
-    out.push("", `${unnamed} of the ${total} calls ran inside counted calls and have no name in ${where}, so they are in no row.`, `For complete numbers: pinpoint detail full${url}, then run it again.`);
-  }
+  const inbound = records.length === 1 ? records[0]!.inbound : undefined;
+  const again = `pinpoint detail full${inbound ? ` --url ${inbound.url.split("?")[0]}` : ""}, then run it again`;
+  if (unnamed > 0) out.push("", `${unnamed} of the ${total} calls ran inside counted calls and have no name in ${where}, so they are in no row.`, `For complete numbers: ${again}.`);
+  else if (callerUnknown) out.push("", `To see who calls ${wanted}: ${again}.`);
   return out.join("\n");
 }
 
