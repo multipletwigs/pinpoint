@@ -343,13 +343,6 @@ func rootsFromPinpointJSON(cwd string) []string {
 				return nil
 			}
 			if len(proj.Apps) > 0 {
-				if named := os.Getenv("PINPOINT_APP"); named != "" {
-					if raw, ok := proj.Apps[named]; ok {
-						if dirs := appDirsFromRaw(dir, raw); len(dirs) > 0 {
-							return dirs
-						}
-					}
-				}
 				var bestDirs []string
 				bestLen := -1
 				for _, raw := range proj.Apps {
@@ -393,17 +386,7 @@ func rootsFromPinpointJSON(cwd string) []string {
 
 func targetRoots() []string {
 	var roots []string
-	if env := os.Getenv("PINPOINT_ROOT"); env != "" {
-		for _, p := range filepath.SplitList(env) {
-			if p == "" {
-				continue
-			}
-			if abs, err := filepath.Abs(p); err == nil {
-				roots = append(roots, abs)
-			}
-		}
-	}
-	if len(roots) == 0 {
+	{
 		if cwd, err := os.Getwd(); err == nil {
 			if projRoots := rootsFromPinpointJSON(cwd); len(projRoots) > 0 {
 				roots = projRoots

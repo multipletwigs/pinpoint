@@ -25,7 +25,7 @@ npm install --save-dev usepinpoint    # or: pnpm add -D usepinpoint
 | `pinpoint diff <trace> <trace>` | What differs between two traces: a failing run and a passing one, or before and after a change. |
 | `pinpoint clear` | Start clean: delete the recorded traces. |
 
-`<trace>` is a number from `pinpoint list`, part of a request URL (or, for work no request started, of its function name), or `last` (the default). `pinpoint --help` has every flag and explains the notation; an agent needs nothing else to use the tool. It opens with what to do first, and `pinpoint <command> --help` prints one command's part. `pinpoint prompt` prints lines for `AGENTS.md` or `CLAUDE.md`, so the agent knows the project is recorded and looks at the trace before it reasons from the code.
+`<trace>` is a number from `pinpoint list`, part of a request URL (or, for work no request started, of its function name), or `last` (the default). `pinpoint --help` has every flag and explains the notation; an agent needs nothing else to use the tool. It opens with what to do first, and `pinpoint <command> --help` prints one command's part. If the project has an `AGENTS.md` or `CLAUDE.md`, `pinpoint run` keeps a short block in it (between `<!-- BEGIN:pinpoint-agent-rules -->` and `<!-- END:pinpoint-agent-rules -->`) so the agent knows the project is recorded and looks at the trace before it reasons from the code. It never creates the file. `"agentRules": false` in `pinpoint.json` turns it off. This reference ships in the package, at `node_modules/usepinpoint/dist/docs/reference.md`.
 
 ### Investigating something
 
@@ -41,7 +41,6 @@ pinpoint show /orders               # or: pinpoint show 3
 pinpoint show 3 --under 7           # only call #7 and what is under it
 pinpoint show 3 --fn settleLegs,quote   # only calls to those functions
 pinpoint show 3 --io                # only the outgoing HTTP requests
-pinpoint show 3 --width 160         # cut long lines
 pinpoint call 3 7                   # everything recorded for call #7
 pinpoint find acct_123              # every trace and call that value appears in
 ```
@@ -86,6 +85,16 @@ pinpoint top 3 --under 7            # the same totals for call #7 and what is un
 ```
 
 A normal trace names only the calls it keeps; the rest are counted. `top` says when that leaves calls out of its rows and prints the `pinpoint detail full` command that records the request in full.
+
+`top all` counts every trace together, and `--since` or `--last` (as in `pinpoint list`) chooses which. With `--fn` and `--by`, it counts one function's calls by what they were given or returned, so "how many of these were dropped, and of which kind" needs no script:
+
+```sh
+pinpoint top all --since 10m                          # where the calls went, across every recent trace
+pinpoint top all --fn filter --by result              # what filter returned: null 1062, {…} 82
+pinpoint top all --fn src/stream.ts:295 --by type,result  # by the type field of its arguments, and the result
+```
+
+`--by result` groups by kind: a short value as is, an object as `{…}`, an error as `threw` and its first line. Any other word is a field name, looked up in the arguments and then in the result. A name that several functions share is refused with the list of them, to pick one by `file:line`. Calls that were only counted kept no values; `top` says how many, and which `pinpoint detail full --fn` command writes them.
 
 ### What becomes a trace
 
@@ -143,7 +152,7 @@ A `pinpoint.json` in the directory you run from, or one above it, sets where tra
   "dev:plain": "turbo run dev"
   ```
 - `pinpoint list` shows the app on each line; `--app <name>` filters `list`, `show`, `call`, `find` and `top`, and pins a `pinpoint detail` rule to one app.
-- For a single app, `{ "root": "src" }` is enough. Without a `pinpoint.json`, the app is named after the package the process was started from, and code under the current directory is recorded.
+- For a single app, `{ "root": "src" }` is enough. The `pinpoint.json` that `pinpoint run` writes where there is none records code under the directory it was run in, and names the app after the package the process was started from.
 
 ### More detail on the next trace
 
@@ -229,21 +238,16 @@ Traces hold whatever the app handled, secrets included. Keep the file out of ver
 
 ## Settings
 
-Environment variables read by the recorder. They win over `pinpoint.json`.
+Every setting lives in `pinpoint.json`, in the nearest directory at or above where a process runs; there are no environment variables. `pinpoint run` writes one with the defaults where there is none. Paths are relative to the file, and an unknown setting is an error.
 
-| Variable | Default | Meaning |
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `PINPOINT_OUT` | `traces.jsonl` | File to append traces to. |
-| `PINPOINT_ROOT` | current directory | Only code under this directory is recorded (several, separated by `:`). `node_modules` never is. |
-| `PINPOINT_APP` | name of the package the process started from | Names this process in its traces. |
-| `PINPOINT_SYNC_CONTEXT` | `root` | How a sync call passes its trace to callbacks it schedules. `none`: it does not, so such callbacks start their own trace. `root`: callbacks stay in the trace, filed under the outermost sync call of that tick. `every`: exact parents, about 130 ns more per call. |
-| `PINPOINT_DETAIL` | `spine` | `spine`: write kept calls and count the rest. `full`: write every call. |
-| `PINPOINT_MIN_MS` | `5` | Calls at least this slow are kept. |
-| `PINPOINT_CACHE` | `node_modules/.cache/pinpoint` | Directory for cached rewrite plans, so later starts skip parsing. Defaults to the nearest `node_modules` at or above the root; with none there is no cache. `off` disables it. |
-| `PINPOINT_SNAPSHOT` | `ref` | `ref`: describe arguments and return values when the trace is written. `call`: describe them at call time, which is slower but shows values before later mutation; the fuller preview is not stored in this mode. |
-| `PINPOINT_QUIET_MS` | `30` | How long a trace must be idle before it is written. |
-| `PINPOINT_CAP_BITS` | `20` | The recorder keeps the last 2^n calls in memory. |
-| `PINPOINT_DUMP` | unset | Directory to write each module before and after rewriting, for debugging. |
+| `root` | `.` | Only code under this directory is recorded. `node_modules` never is. Ignored when `apps` is set. |
+| `out` | `traces.jsonl` | File to append traces to. |
+| `apps` | none | Registered apps, by name; see [Several apps](#several-apps). |
+| `agentRules` | `true` | `pinpoint run` keeps a short Pinpoint block in an existing `AGENTS.md` or `CLAUDE.md`. `false` leaves them alone. |
+
+How much a trace holds is not a setting. `pinpoint detail` changes it on the running app, for the next traces only; see [More detail on the next trace](#more-detail-on-the-next-trace).
 
 ## What it does not do
 

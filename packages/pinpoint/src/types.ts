@@ -99,7 +99,7 @@ export interface Inbound {
 export interface TraceRecord {
   /** ISO time the root call started. */
   wall: string;
-  /** The app that wrote this trace: PINPOINT_APP, or the name of the package the process was started from. */
+  /** The app that wrote this trace: its name in pinpoint.json, or the name of the package the process was started from. */
   app?: string;
   /** Set on the one trace that gathers what ran while the process started (its root is not a real call). */
   startup?: true;

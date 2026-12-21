@@ -117,12 +117,6 @@ export function install(config: Config = readConfig()): void {
       stats.unmapped += filePlan.unmapped;
       for (const [kind, n] of Object.entries(filePlan.skipped)) stats.skipped[kind] = (stats.skipped[kind] ?? 0) + n;
       stats.transformMs += performance.now() - start;
-      if (config.dumpDir) {
-        mkdirSync(config.dumpDir, { recursive: true });
-        const dump = path.join(config.dumpDir, path.relative(config.root, file).replaceAll(path.sep, "__"));
-        writeFileSync(`${dump}.in.js`, src);
-        writeFileSync(`${dump}.out.js`, code);
-      }
       return { ...result, source: code };
     },
   });

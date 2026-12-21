@@ -14,11 +14,12 @@ export function renderList(file: TraceFile, options: ListOptions = {}): string {
   // When only `--last` is set, read only the tail headers instead of scanning the entire file.
   const onlyLast = options.last !== undefined && options.app === undefined && options.since === undefined;
   const from = onlyLast ? Math.max(0, file.count - options.last!) : 0;
+  const apps = appSet(options.app);
   const items: { index: number; h: TraceHeader }[] = [];
   let width = 0;
   for (let i = from; i < file.count; i++) {
     const h = file.header(i);
-    if (options.app !== undefined && h.app !== options.app) continue;
+    if (apps !== undefined && !apps.has(h.app ?? "")) continue;
     if (options.since !== undefined && Date.parse(h.wall) < options.since) continue;
     if (h.app && h.app.length > width) width = h.app.length;
     items.push({ index: i, h });
@@ -45,6 +46,9 @@ export interface ListOptions {
   humanSpans?: Record<string, number>;
 }
 
+/** The apps an `--app` value names: one, or several separated by commas. */
+const appSet = (app: string | undefined): Set<string> | undefined => (app === undefined ? undefined : new Set(app.split(",").map((a) => a.trim()).filter(Boolean)));
+
 /** When a trace started, as local `HH:MM:SS`. */
 const clock = (wall: string): string => new Date(wall).toTimeString().slice(0, 8);
 
@@ -55,11 +59,12 @@ const clock = (wall: string): string => new Date(wall).toTimeString().slice(0, 8
  */
 export function selectTraces(file: TraceFile, which: string, app?: string): number[] {
   if (/^\d+$/.test(which)) return Number(which) >= 1 && Number(which) <= file.count ? [Number(which) - 1] : [];
+  const apps = appSet(app);
   const mine: number[] = [];
   // Newest first, so `last` stops at the first trace it accepts.
   for (let i = file.count - 1; i >= 0; i--) {
     const h = file.header(i);
-    if (app !== undefined && h.app !== app) continue;
+    if (apps !== undefined && !apps.has(h.app ?? "")) continue;
     if (which === "last") return [i];
     if (which === "all" || (h.inbound ? h.inbound.url.includes(which) : !h.startup && h.name?.includes(which))) mine.push(i);
   }

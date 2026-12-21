@@ -28,30 +28,9 @@ export interface Config {
   capBits: number;
   detail: Detail;
   minMs: number;
-  dumpDir: string | undefined;
   /** Where rewrite plans are cached; undefined for no cache. */
   cacheDir: string | undefined;
 }
-
-const oneOf = <T extends string>(name: string, value: string | undefined, allowed: readonly T[], fallback: T): T => {
-  if (value === undefined || value === "") return fallback;
-  if ((allowed as readonly string[]).includes(value)) return value as T;
-  throw new Error(`pinpoint: ${name} must be one of ${allowed.join(", ")}, got "${value}"`);
-};
-
-const positiveInt = (name: string, value: string | undefined, fallback: number): number => {
-  if (value === undefined || value === "") return fallback;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n <= 0) throw new Error(`pinpoint: ${name} must be a positive integer, got "${value}"`);
-  return n;
-};
-
-const nonNegative = (name: string, value: string | undefined, fallback: number): number => {
-  if (value === undefined || value === "") return fallback;
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) throw new Error(`pinpoint: ${name} must be a number that is 0 or more, got "${value}"`);
-  return n;
-};
 
 /** The `name` in the package.json nearest to the script being run, without its npm scope. */
 function packageName(script: string | undefined): string | undefined {
@@ -70,13 +49,12 @@ function packageName(script: string | undefined): string | undefined {
 const inside = (dir: string, parent: string): boolean => dir === parent || dir.startsWith(parent + path.sep);
 
 /**
- * Which registered app this process is: the one PINPOINT_APP names, else one whose home (the
- * package its first directory is in) holds the working directory. An app with a `script` is only a match when that
+ * Which registered app this process is: one whose home (the package its first directory is in)
+ * holds the working directory. An app with a `script` is only a match when that
  * package script started this process, and then wins over one without; after that the deepest
  * directory wins, then the first listed.
  */
-function registeredApp(apps: Record<string, App>, named: string | undefined, cwd: string, script: string | undefined): string | undefined {
-  if (named && apps[named] !== undefined) return named;
+function registeredApp(apps: Record<string, App>, cwd: string, script: string | undefined): string | undefined {
   let best: string | undefined;
   const better = (app: App, than: App): boolean =>
     (app.script !== undefined) !== (than.script !== undefined) ? app.script !== undefined : app.home.length > than.home.length;
@@ -103,33 +81,25 @@ const real = (dir: string): string => {
   }
 };
 
-/**
- * Settings for this process. PINPOINT_* variables win over the nearest pinpoint.json, which wins
- * over the defaults.
- */
-export function readConfig(env: NodeJS.ProcessEnv = process.env, project: Project | undefined = findProject()): Config {
-  const registered = project?.apps ? registeredApp(project.apps, env.PINPOINT_APP, process.cwd(), env.npm_lifecycle_event) : undefined;
-  const roots = env.PINPOINT_ROOT
-    ? env.PINPOINT_ROOT.split(path.delimiter).filter(Boolean).map(real)
-    : registered
-      ? project!.apps![registered]!.dirs.map(real)
-      : [real(project?.root ?? process.cwd())];
+/** Settings for this process: the nearest pinpoint.json, over the defaults. */
+export function readConfig(project: Project | undefined = findProject()): Config {
+  const registered = project?.apps ? registeredApp(project.apps, process.cwd(), process.env.npm_lifecycle_event) : undefined;
+  const roots = registered ? project!.apps![registered]!.dirs.map(real) : [real(project?.root ?? process.cwd())];
   const root = commonDir(roots);
-  const cache = env.PINPOINT_CACHE;
   return {
-    enabled: !project?.apps || registered !== undefined || env.PINPOINT_ROOT !== undefined,
-    app: env.PINPOINT_APP || registered || packageName(process.argv[1]),
+    enabled: !project?.apps || registered !== undefined,
+    app: registered || packageName(process.argv[1]),
     root,
     roots,
     bundles: [real(registered ? project!.apps![registered]!.home : process.cwd())],
-    out: path.resolve(env.PINPOINT_OUT ?? project?.out ?? "traces.jsonl"),
-    quietMs: positiveInt("PINPOINT_QUIET_MS", env.PINPOINT_QUIET_MS, 30),
-    snapshot: oneOf("PINPOINT_SNAPSHOT", env.PINPOINT_SNAPSHOT, ["ref", "call"], "ref"),
-    syncContext: oneOf("PINPOINT_SYNC_CONTEXT", env.PINPOINT_SYNC_CONTEXT, ["none", "root", "every"], "root"),
-    capBits: positiveInt("PINPOINT_CAP_BITS", env.PINPOINT_CAP_BITS, 20),
-    detail: oneOf("PINPOINT_DETAIL", env.PINPOINT_DETAIL, ["spine", "full"], "spine"),
-    minMs: nonNegative("PINPOINT_MIN_MS", env.PINPOINT_MIN_MS, 5),
-    dumpDir: env.PINPOINT_DUMP || undefined,
-    cacheDir: cache === "off" ? undefined : cache ? path.resolve(cache) : defaultCacheDir(root),
+    out: path.resolve(project?.out ?? "traces.jsonl"),
+    quietMs: 30,
+    snapshot: "ref",
+    syncContext: "root",
+    capBits: 20,
+    // The default for every trace; "pinpoint detail" changes it for the next ones without a restart.
+    detail: "spine",
+    minMs: 5,
+    cacheDir: defaultCacheDir(root),
   };
 }

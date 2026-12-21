@@ -44,7 +44,7 @@ npx usepinpoint run go test -race ./...
    - Patches `runtime/runtime2.go` and `runtime/proc.go` (`newproc1`) to add scalar `uint64` goroutine-local storage inherited across `go` statements with zero GC write barriers and zero `//go:linkname` directives.
    - Patches `os/proc.go` (`os.Exit`) to flush in-flight traces before exit.
    - Patches `net/http` (`serverHandler.ServeHTTP` and `(*Transport).RoundTrip`) to trace incoming HTTP requests and outgoing HTTP calls with up to 64 KB of request and response bodies.
-   - Rewrites user packages under `PINPOINT_ROOT` / `pinpoint.json` using byte-offset AST splicing so original source line numbers remain intact.
+   - Rewrites user packages under the `root` or `apps` in `pinpoint.json` using byte-offset AST splicing so original source line numbers remain intact.
    - Patches `-importcfg` and `importcfg.link` so `rt` links cleanly without touching `go.mod`.
 
 ## Local development

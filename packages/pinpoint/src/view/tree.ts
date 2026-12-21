@@ -263,8 +263,6 @@ export function numberedCalls(record: TraceRecord): TraceNode[] {
 }
 
 export interface CallOptions {
-  /** Print only the arguments, only the result, or only the outgoing calls. */
-  only?: "args" | "result" | "io";
   /** Characters printed per value before it is cut (default 4000). */
   max?: number;
 }
@@ -280,20 +278,16 @@ export function renderCall(record: TraceRecord, handle: number, options: CallOpt
   if (!n) return `no call #${handle} in this trace (handles run from #1 to #${calls.length})`;
   const max = options.max ?? 4000;
   const capped = (value: string): string => (value.length > max ? `${value.slice(0, max)}… (cut at ${max} of ${value.length} characters; --max ${value.length} prints all)` : value);
-  const want = (part: NonNullable<CallOptions["only"]>): boolean => options.only === undefined || options.only === part;
   const out = [`#${handle} ${label(n)}  ${n.dur}ms${notes(n)}`];
-  if (want("args")) out.push(`args: ${capped(n.full?.args ?? n.args)}`);
+  out.push(`args: ${capped(n.full?.args ?? n.args)}`);
   const result = n.full?.out ?? n.err ?? n.ret;
   // A call that did not finish, or had not yet, has no result to print.
   const unfinished = n.err === undefined && (n.dropped || n.open);
-  if (want("result") && result !== undefined && !unfinished) out.push(`${n.err !== undefined ? "threw" : "returned"}: ${capped(result)}`);
-  if (want("io")) {
-    for (const e of n.edges ?? []) {
-      out.push(edgeLine(e, 2));
-      if (e.reqBody !== undefined) out.push(`  req: ${capped(e.reqBody)}`);
-      if (e.resBody !== undefined) out.push(`  res: ${capped(e.resBody)}`);
-    }
-    if (options.only === "io" && !n.edges?.length) out.push("this call made no outgoing requests itself");
+  if (result !== undefined && !unfinished) out.push(`${n.err !== undefined ? "threw" : "returned"}: ${capped(result)}`);
+  for (const e of n.edges ?? []) {
+    out.push(edgeLine(e, 2));
+    if (e.reqBody !== undefined) out.push(`  req: ${capped(e.reqBody)}`);
+    if (e.resBody !== undefined) out.push(`  res: ${capped(e.resBody)}`);
   }
   return out.join("\n");
 }

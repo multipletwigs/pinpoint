@@ -18,7 +18,7 @@ test("multiple instrumented calls from an uninstrumented HTTP handler stay in on
   const appDir = path.join(cwd, "app");
   const out = path.join(cwd, "traces.jsonl");
   const helper = path.join(appDir, "helper.mjs");
-  const server = path.join(cwd, "server.mjs"); // outside PINPOINT_ROOT, like an uninstrumented framework router
+  const server = path.join(cwd, "server.mjs"); // outside the recorded root, like an uninstrumented framework router
   execFileSync("mkdir", ["-p", appDir]);
   writeFileSync(
     helper,
@@ -42,9 +42,10 @@ s.listen(0, "127.0.0.1", async () => {
 });
 `,
   );
+  writeFileSync(path.join(cwd, "pinpoint.json"), JSON.stringify({ root: "app", out: "traces.jsonl" }));
+  execFileSync(process.execPath, [cli, "detail", "--min-ms", "0", "--count", "100"], { cwd });
   execFileSync(process.execPath, [cli, "run", process.execPath, server], {
     cwd,
-    env: { ...process.env, PINPOINT_OUT: out, PINPOINT_ROOT: appDir, PINPOINT_MIN_MS: "0" },
     timeout: 15000,
   });
   const file = tracesFromText(readFileSync(out, "utf8"));
@@ -87,9 +88,10 @@ async function run() {
 await run();
 `,
   );
+  writeFileSync(path.join(cwd, "pinpoint.json"), JSON.stringify({ root: ".", out: "traces.jsonl" }));
+  execFileSync(process.execPath, [cli, "detail", "--min-ms", "0", "--count", "100"], { cwd });
   execFileSync(process.execPath, [cli, "run", process.execPath, script], {
     cwd,
-    env: { ...process.env, PINPOINT_OUT: out, PINPOINT_ROOT: cwd, PINPOINT_MIN_MS: "0" },
     timeout: 15000,
   });
   const file = tracesFromText(readFileSync(out, "utf8"));

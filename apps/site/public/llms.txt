@@ -71,14 +71,13 @@ Verify the saved steps with `pinpoint human <trace> --expand all`. Users can exp
 | `pinpoint list [--last <n>] [--since <t>] [--app <name>]` | One numbered line per trace (`<n> <time> <app> <what> <kept>/<total> calls <ms>`). |
 | `pinpoint show [<trace>] [--under <n>] [--fn <names>] [--io] [--all]` | Compact call tree. `<trace>` is a trace number, URL/name substring, or `last`. |
 | `pinpoint human <trace> [--expand all]` | Save named spans from JSON on stdin or read the saved steps and their underlying calls. |
-| `pinpoint call [<trace>] <n> [--only args\|result\|io] [--max <chars>]` | Full nested arguments, return/error, and request/response bodies for call `#n`. |
+| `pinpoint call [<trace>] <n> [--max <chars>]` | Full nested arguments, return/error, and request/response bodies for call `#n`. |
 | `pinpoint find <text> [<trace>]` | Locate any ID, URL, payload, or value across traces. |
-| `pinpoint top [<trace>] [--dirs] [--callers <name>] [--without <names>]` | Call counts per function or directory and what fanned them out. |
+| `pinpoint top [<trace>\|all] [--since <time>] [--dirs] [--callers <name>] [--without <names>] [--fn <name> --by <what>]` | Call counts per function or directory and what fanned them out; `all` counts every trace together; `--fn x --by result` (or a field name like `type`) counts one function's calls by value. |
 | `pinpoint diff <traceA> <traceB> [--values]` | Earliest differences between two runs (calls, counts, errors, HTTP, timing). |
 | `pinpoint detail full [--fn <name>] [--url <part>] [--app <name>]` | Record every call (including quick calls) on the next matching trace without restarting. |
 | `pinpoint clear [--keep <n>]` | Delete traces (or keep newest `n`). Clear before reproducing and when file grows large. |
 | `pinpoint pause [<app>...]` / `pinpoint resume [<app>...]` | Pause or resume trace writing for noisy apps without restarting. |
-| `pinpoint prompt` | Print short instructions to paste into `AGENTS.md` or `CLAUDE.md`. |
 | `pinpoint view [<trace>]` | Local browser UI for humans to scrub timelines, highlight calls, and copy agent prompts. |
 
 Every reading command accepts `--file <path>` and `--app <name>`.
@@ -130,9 +129,9 @@ Multiple apps (monorepo or polyglot Node.js + Go):
 ```
 
 - With `apps`, only processes started inside an app's first directory (or its package) are recorded under that name; code across all listed `dirs` is recorded. Unregistered processes are skipped.
-- Two apps sharing a directory are distinguished by `script` (Node.js package script) or `PINPOINT_APP=<name>` (Go / standalone processes).
+- Two Node.js apps sharing a directory are distinguished by `script` (package script). Two Go apps need different first directories.
 - Keep the trace file out of git (`.gitignore`): traces contain payloads, arguments, and secrets handled by the app.
-- Environment overrides (`PINPOINT_OUT`, `PINPOINT_ROOT`, `PINPOINT_APP`, `PINPOINT_DETAIL`, `PINPOINT_MIN_MS`) take precedence over `pinpoint.json`.
+- `pinpoint.json` is the only place settings come from; `pinpoint run` writes one with the defaults where there is none. `pinpoint help setup` lists every setting.
 
 ## Links
 

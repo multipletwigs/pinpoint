@@ -5,11 +5,12 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentRulesFile, writeAgentRules } from "./agents.ts";
 import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
 import { clearHumanStore, deleteHumanView, getHumanView, pruneHumanStore, readHumanMtime, readHumanStore, setHumanView } from "./human.ts";
-import { findProject, type Project } from "./project.ts";
+import { createProject, findProject, type Project } from "./project.ts";
 import { viewTraces } from "./serve.ts";
-import { PROMPT, USAGE, usageOf } from "./usage.ts";
+import { USAGE, usageOf } from "./usage.ts";
 import { clearHint, LARGE, parseArgs, wholeNumber } from "./view/commands.ts";
 import { formatHandles, numberedCalls, openTraces, parseHumanInput, READ_COMMANDS, readCommand, renderHuman, selectTraces, size, traceKey, uncoveredHandles, UsageError, type TraceFile } from "./view/index.ts";
 
@@ -19,7 +20,7 @@ const fail = (message: string): never => {
 };
 
 let cachedProject: Project | undefined | null = null;
-/** The nearest pinpoint.json; flags and PINPOINT_* variables win over it. */
+/** The nearest pinpoint.json: where every setting comes from. Flags win over it. */
 const project = (): Project | undefined => {
   if (cachedProject === null) {
     try {
@@ -31,7 +32,7 @@ const project = (): Project | undefined => {
   return cachedProject ?? undefined;
 };
 
-const defaultFile = (): string => process.env.PINPOINT_OUT ?? project()?.out ?? "traces.jsonl";
+const defaultFile = (): string => project()?.out ?? "traces.jsonl";
 
 function hashGoSource(dir: string): string {
   const h = createHash("sha256");
@@ -78,13 +79,7 @@ function resolveGoShimDir(env: NodeJS.ProcessEnv): string | undefined {
   if (pathBin) return pathBin;
 
   // 2. Otherwise auto-build once from bundled Go source (only if `go` is installed on the machine).
-  const srcDir = process.env.PINPOINT_GO_DIR
-    ? path.resolve(process.env.PINPOINT_GO_DIR)
-    : existsSync(path.join(bundledGoDir, "go.mod"))
-      ? bundledGoDir
-      : existsSync(path.join(monorepoGoDir, "go.mod"))
-        ? monorepoGoDir
-        : undefined;
+  const srcDir = existsSync(path.join(bundledGoDir, "go.mod")) ? bundledGoDir : existsSync(path.join(monorepoGoDir, "go.mod")) ? monorepoGoDir : undefined;
   if (!srcDir) return undefined;
 
   try {
@@ -107,7 +102,38 @@ function resolveGoShimDir(env: NodeJS.ProcessEnv): string | undefined {
   return runShimDir(cachedBin);
 }
 
+/** Keeps the Pinpoint block in the project's AGENTS.md or CLAUDE.md current, if it has one. Never stops a run. */
+function keepAgentRules(): void {
+  if (project()?.agentRules === false) return;
+  const file = agentRulesFile(project() ? path.dirname(project()!.file) : process.cwd());
+  if (!file) return;
+  try {
+    const result = writeAgentRules(file);
+    if (result !== "unchanged") {
+      console.error(`pinpoint: ${result} Pinpoint notes in ${path.relative(process.cwd(), file) || file} for agents ("agentRules": false in pinpoint.json turns this off)`);
+    }
+  } catch (error) {
+    console.error(`pinpoint: could not update ${file}: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * Writes pinpoint.json with the defaults where there is none, so every process run below finds its
+ * settings in the same place and a person or agent can see and change them.
+ */
+function ensureProject(): void {
+  if (project()) return;
+  try {
+    cachedProject = createProject(process.cwd());
+    console.error(`pinpoint: wrote pinpoint.json with the default settings ("pinpoint help setup" lists them)`);
+  } catch (error) {
+    fail(`could not write pinpoint.json: ${(error as Error).message}`);
+  }
+}
+
 function record(command: string, args: string[]): void {
+  ensureProject();
+  keepAgentRules();
   const out = path.resolve(defaultFile());
   mkdirSync(path.dirname(out), { recursive: true });
 
@@ -116,14 +142,7 @@ function record(command: string, args: string[]): void {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${register}`.trim(),
-    PINPOINT_OUT: out,
   };
-  if (project()?.apps) {
-    // Each process finds out from pinpoint.json which app it is. A PINPOINT_APP or PINPOINT_ROOT left
-    // exported in this shell would give every process the same name and directories.
-    delete env.PINPOINT_APP;
-    delete env.PINPOINT_ROOT;
-  } else env.PINPOINT_ROOT = process.env.PINPOINT_ROOT ?? project()?.root ?? process.cwd();
   const goShimDir = resolveGoShimDir(env);
   if (goShimDir) env.PATH = `${goShimDir}${path.delimiter}${env.PATH ?? ""}`;
   const child = spawn(command, args, { stdio: "inherit", env });
@@ -219,10 +238,10 @@ function parseExpand(raw: string | undefined): number[] | "all" | undefined {
 
 /**
  * `pinpoint human [<trace>]` saves or displays a human-optimized semantic span view for a trace.
- * Pipe JSON on stdin (or pass `--json`) to save spans atomically; run with no input to read them.
+ * Pipe JSON on stdin to save spans atomically; run with no input to read them.
  */
 function human(argv: string[]): void {
-  const { flags, rest } = parseArgs(argv, ["file", "app", "json", "expand"], ["clear"]);
+  const { flags, rest } = parseArgs(argv, ["file", "app", "expand"], ["clear"]);
   if (rest.length > 1) fail(`unexpected argument ${rest[1]}`);
   const target = path.resolve(flags.file ?? defaultFile());
   const file = load(flags.file);
@@ -238,8 +257,8 @@ function human(argv: string[]): void {
     return;
   }
 
-  let payload = flags.json;
-  if (payload === undefined && flags.expand === undefined && !process.stdin.isTTY) {
+  let payload: string | undefined;
+  if (flags.expand === undefined && !process.stdin.isTTY) {
     try {
       const stdinText = readFileSync(0, "utf8");
       if (stdinText.trim()) payload = stdinText;
@@ -296,12 +315,16 @@ function detail(argv: string[]): void {
   if (flags.fn !== undefined && level !== "full") fail("--fn needs the level full");
   const rules = readRules(file);
   if (level !== undefined || minMs !== undefined) {
-    const rule: DetailRule = { detail: level === "full" ? "full" : "spine", remaining: wholeNumber("--count", flags.count, 1) ?? 1 };
-    if (flags.url !== undefined) rule.url = flags.url;
-    if (flags.fn !== undefined) rule.fn = flags.fn;
-    if (flags.app !== undefined) rule.app = flags.app;
-    if (minMs !== undefined) rule.minMs = minMs;
-    rules.push(rule);
+    // One rule per app named, so "--app api,worker --count 2" is two traces from each.
+    const apps = flags.app === undefined ? [undefined] : [...new Set(flags.app.split(",").map((a) => a.trim()).filter(Boolean))];
+    for (const app of apps) {
+      const rule: DetailRule = { detail: level === "full" ? "full" : "spine", remaining: wholeNumber("--count", flags.count, 1) ?? 1 };
+      if (flags.url !== undefined) rule.url = flags.url;
+      if (flags.fn !== undefined) rule.fn = flags.fn;
+      if (app !== undefined) rule.app = app;
+      if (minMs !== undefined) rule.minMs = minMs;
+      rules.push(rule);
+    }
     writeRules(file, rules);
   } else if (flags.url !== undefined || flags.app !== undefined || flags.count !== undefined) fail("say what detail you want: full, or --min-ms");
   console.log(rules.length ? `Detail rules waiting for ${file}:\n${rules.map((r) => `  ${describeRule(r)}`).join("\n")}` : `No detail rules waiting for ${file}.`);
@@ -350,8 +373,8 @@ function view(argv: string[]): void {
   }
   viewTraces({
     file: path.resolve(flags.file ?? defaultFile()),
-    // An agent the page's commands are pasted to has neither this command's --file nor this shell's PINPOINT_OUT.
-    explicit: flags.file !== undefined || process.env.PINPOINT_OUT !== undefined,
+    // An agent the page's commands are pasted to does not have this command's --file.
+    explicit: flags.file !== undefined,
     port: port ?? VIEW_PORT,
     fixed: port !== undefined,
     open: flags["no-open"] === undefined,
@@ -367,10 +390,6 @@ try {
   const topic = command === "help" ? argv[0] : command !== "run" && argv.some(wantsHelp) ? command : undefined;
   if (topic !== undefined) console.log(usageOf(topic) ?? fail(`no command "${topic}"`));
   else if (command === undefined || command === "help" || wantsHelp(command)) console.log(USAGE);
-  else if (command === "prompt") {
-    if (argv.length) fail(`unexpected argument ${argv[0]}`);
-    process.stdout.write(PROMPT);
-  }
   else if ((READ_COMMANDS as readonly string[]).includes(command)) {
     const extras = command === "list" ? { humanSpans: humanSpansFor(path.resolve(parseArgs(argv, ["file", "app", "last", "since"]).flags.file ?? defaultFile())) } : undefined;
     console.log(readCommand(command as (typeof READ_COMMANDS)[number], argv, load, extras));
@@ -378,14 +397,6 @@ try {
   else if (command === "human") human(argv);
   else if (command === "clear") clear(argv);
   else if (command === "detail") detail(argv);
-  else if (command === "demo") {
-    const { demo } = await import("./demo/index.ts");
-    const result = await demo(argv);
-    if (result) {
-      process.chdir(result.dir);
-      view([result.trace, "--file", "traces.jsonl"]);
-    }
-  }
   else if (command === "view") view(argv);
   else if (command === "pause" || command === "resume") pause(argv, command === "pause");
   else if (command === "run") {

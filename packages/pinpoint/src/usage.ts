@@ -4,6 +4,8 @@ const HEAD = `pinpoint: what a Node.js or Go process did, call by call, recorded
 Start here. A trace is everything one request, timer tick or job did: each call with its
 arguments, result, error and timing, and each outgoing HTTP request with its bodies.
 Look in the trace before reasoning from the code: what ran, with which values, is recorded.
+Back every claim about what the code did with the trace and call it comes from. Before writing
+a script over the trace file, try top, find, diff and detail: they count, search and compare.
 
   You were given a trace and calls ("call #27 of trace 24"):
     pinpoint call 24 27            what went in and out of that call, in full
@@ -26,7 +28,6 @@ Look in the trace before reasoning from the code: what ran, with which values, i
   "pinpoint list" after your request confirms it is recording.
 
 Commands. "pinpoint <command> --help" prints only that command's part of this page.
-  pinpoint demo                       Debug a checkout with two real local requests.
   pinpoint run <command> [args...]    Record: run a command with the recorder loaded.
                                       Example: pinpoint run pnpm dev
   pinpoint list                       What happened: one numbered line per trace.
@@ -41,13 +42,12 @@ Commands. "pinpoint <command> --help" prints only that command's part of this pa
   pinpoint detail full                Write every call of the next trace, counted ones included.
   pinpoint clear                      Start clean: delete the recorded traces.
   pinpoint pause / resume [<app>...]  Pause or unpause trace collection without restarting.
-  pinpoint prompt                     For a person: lines for AGENTS.md or CLAUDE.md that tell
-                                      an agent this project is recorded.
   pinpoint view [<trace>]             For a person: the traces as a page in the browser.
   pinpoint help setup                 How to configure pinpoint.json and register apps.
 
 <trace> is a number from "pinpoint list", part of a request URL (or, for work no request
 started, of its function name), or "last" (the default).
+--app <name> takes one app, or several separated by commas.
 
 A trace is one of:
     GET /orders → 200         every call made while handling one incoming request
@@ -57,12 +57,6 @@ A trace is one of:
 
 /** Each command's options, by command. Also what `pinpoint <command> --help` prints. */
 const SECTIONS: Record<string, string> = {
-  demo: `pinpoint demo [--auto] [--view]
-    Run a local shop, compare two checkouts, fix the coupon data and verify both totals.
-    Enter advances the demo. Type a and press Enter at the first stop for an agent prompt.
-    --auto   print the whole walkthrough without pauses (automatic when piped)
-    --view   open the original failing request in the browser after the walkthrough
-    Each run leaves the example and traces in its own temporary directory.`,
   run: `pinpoint run <command> [args...]
     Runs the command with the recorder loaded into every Node.js and Go process it starts
     (go run, go test, go build, air, node, tsx, next dev, pnpm dev), and writes traces to the
@@ -76,7 +70,7 @@ const SECTIONS: Record<string, string> = {
     --last   only the newest n
     --since  only traces started since then: 5m, 30s or 2h ago, 14:05 (local time today), or
              a full date and time`,
-  show: `pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--width <chars>] [--all] [--app <name>]
+  show: `pinpoint show [<trace>] [--under <n>] [--fn <name>,...] [--io] [--all] [--app <name>]
     Each call has a handle, #n. Reading the output:
       #2–#9 a › b › c    a chain of calls that each only called the next
       a › #4 b("x") › c  a call in a chain that was given something readable, with its handle
@@ -98,14 +92,13 @@ const SECTIONS: Record<string, string> = {
     --under  only call #n and what is under it
     --fn     only calls to these functions (names, or file:line), separated by commas
     --io     only the outgoing HTTP requests, each under the call that made it
-    --width  cut each line to this many characters; "pinpoint call <n>" has the whole value
     --all    every call on its own line, with start offsets and exact times`,
-  human: `pinpoint human [<trace>] [--expand <n[,m]|all>] [--json <json>] [--clear] [--app <name>]
+  human: `pinpoint human [<trace>] [--expand <n[,m]|all>] [--clear] [--app <name>]
     Saves or prints a human-optimized span view for a trace: calls grouped into named sections
     with plain-English descriptions and grounded timing bars. Saved alongside the trace file
     in <traces>.human.json and rendered live in "pinpoint view" as well.
 
-    Save spans atomically (stdin or --json):
+    Save spans atomically by piping the JSON on stdin:
       pinpoint human 12 <<'EOF'
       {
         "summary": "Checkout applied a 10x discount (-$1000) and failed charging the card.",
@@ -120,28 +113,35 @@ const SECTIONS: Record<string, string> = {
     counts are computed from the real calls; "status" ("ok" | "warn" | "error") and multi-line
     "details" (shown on --expand and when expanded/selected in "pinpoint view") are optional.
     --expand  unfold span #n (e.g. --expand 2, --expand 1,3, or --expand all) into raw calls
-    --json    pass the JSON batch directly instead of stdin
     --clear   remove the saved human view for this trace`,
-  call: `pinpoint call [<trace>] <n> [--only args|result|io] [--max <chars>] [--app <name>]
+  call: `pinpoint call [<trace>] <n> [--max <chars>] [--app <name>]
     The arguments and the returned or thrown value of call #n with nested objects opened up,
     and the request and response body of each outgoing call it made. Values longer than
     --max (default 4000) are cut and say how long they are.`,
   find: `pinpoint find <text> [<trace>] [--app <name>]
     Searches arguments, results, outgoing URLs and bodies, and function names. Without <trace>
     it searches every trace. Each hit names the trace and the call, ready for "pinpoint call".`,
-  top: `pinpoint top [<trace>] [--under <n>] [--dirs] [--callers <name>] [--without <name>,...]
-           [--limit <n>] [--app <name>]
+  top: `pinpoint top [<trace>|all] [--since <time>] [--last <n>] [--under <n>] [--dirs]
+           [--callers <name>] [--without <name>,...] [--fn <name> --by <what>] [--limit <n>] [--app <name>]
     One row per function: how often it ran and how many calls each run set off beneath it
     ("under each"). Sorted by how often it ran.
-    --under      count only call #n and what is under it
+    all          count every trace together; --since and --last (as in "pinpoint list") choose
+                 which, and either one alone means all
+    --under      count only call #n and what is under it (one trace)
     --dirs       one row per directory: the calls that ran there, and how many times code
                  outside it called into it. Many calls from few entries is work that fans out.
     --callers    for a function (a name, or file:line): who called it, how often, and how many
                  calls that set off. For a directory: the calls into it from outside.
     --without    leave out functions or directories you have already ruled out, with everything
                  they call; separate several with commas
-    Of the calls inside counted (×N) calls only the functions called most are named, so for
-    complete numbers record the request again after "pinpoint detail full".`,
+    --fn --by    the calls to one function, counted by what they returned or were given:
+                 --by result       what each returned, or that it threw
+                 --by type         the "type" field of its arguments (any field name works)
+                 --by type,result  both, one row per pair
+                 --by args         the arguments as a whole
+                 e.g. pinpoint top all --fn filterEvent --by type,result
+    Of the calls inside counted (×N) calls only the functions called most are named, and their
+    values are not kept, so for complete numbers record again after "pinpoint detail full".`,
   diff: `pinpoint diff <trace> <trace> [--values] [--limit <n>] [--app <name>]
     The first trace is A, the second B. Differences are listed earliest first, since what
     comes later is usually a consequence of the first one:
@@ -190,10 +190,6 @@ const SECTIONS: Record<string, string> = {
     - Right before reproducing a bug or inspecting that app (resume -> clear -> reproduce).
     - Whenever an app you expect is missing from "pinpoint list" (run "pinpoint pause" to
       check if it was left paused, then "pinpoint resume <app>").`,
-  prompt: `pinpoint prompt
-    Prints a few lines to paste into AGENTS.md, CLAUDE.md or a system prompt. An agent that
-    is not told a project is recorded reads the code and guesses; these lines tell it to look
-    at the trace first, and how.`,
   view: `pinpoint view [<trace>] [--app <name>[,<name>...]] [--port <n>] [--no-open]
     Serves a page on this machine that lists the traces, new ones as they are written, and
     shows each as a tree. It is for a person to look through; it runs until stopped, so an
@@ -205,15 +201,15 @@ const SECTIONS: Record<string, string> = {
     Run in another directory while a viewer is up, it adds that directory's traces to it.`,
 };
 
-const SETUP = `Setup and registering apps (pinpoint.json)
-  Place a pinpoint.json in the repo root (or any directory above where you run). All paths are
-  relative to that file. Without one, Pinpoint writes traces.jsonl, records code under the
-  current directory, and names the app after the nearest package.json or go.mod.
+const SETUP = `Settings (pinpoint.json)
+  Every setting lives in pinpoint.json, in the nearest directory at or above where a process
+  runs. "pinpoint run" writes one with the defaults where there is none. Paths are relative to
+  the file. An unknown setting is an error.
 
   Single app:
     {
-      "out": ".pinpoint/traces.jsonl",
-      "root": "src"
+      "root": "src",
+      "out": ".pinpoint/traces.jsonl"
     }
 
   Several apps (monorepo or polyglot Node.js + Go):
@@ -235,22 +231,24 @@ const SETUP = `Setup and registering apps (pinpoint.json)
   - With "apps", only processes started inside the package/directory holding an app's first
     directory are recorded (under that app name); code in all of its listed directories is
     recorded. Every other process loads the recorder and does nothing.
-  - Two apps sharing a directory (e.g. api and worker) are told apart by "script" (Node.js)
-    or by setting PINPOINT_APP=<name> when starting a Go or standalone process.
+  - Two Node.js apps sharing a directory (e.g. api and worker) are told apart by "script".
+    Two Go apps need different first directories.
   - Filter commands by app with --app <name> (list, show, call, find, top, detail, view).
+
+  Every setting, with its default:
+    "root": "."               directory whose code is recorded (without "apps")
+    "out": "traces.jsonl"     trace file (every reading command also accepts --file <file>)
+    "apps"                    registered apps, above
+    "agentRules": true        keep a short Pinpoint block in an existing AGENTS.md or CLAUDE.md
+  How much each trace holds is not a setting: "pinpoint detail" changes it on the running app.
 
   Wiring into your project:
   - Put "pinpoint run" in front of your dev script, and keep a plain fallback:
       "dev": "pinpoint run turbo run dev",   "dev:plain": "turbo run dev"
-  - Add the trace file directory (e.g. .pinpoint/ or traces.jsonl*) to .gitignore: traces
-    contain request payloads, arguments and secrets handled by the app.
-
-  Environment overrides (win over pinpoint.json):
-    PINPOINT_OUT     trace file path (every reading command also accepts --file <file>)
-    PINPOINT_ROOT    colon-separated source directories to record
-    PINPOINT_APP     app name written on each trace
-    PINPOINT_DETAIL  "spine" (default) or "full"
-    PINPOINT_MIN_MS  slow-call keep threshold in ms (default 5)`;
+  - The block "agentRules" keeps sits between <!-- BEGIN/END:pinpoint-agent-rules -->; the
+    rest of the file is left alone, and no file is created.
+  - Add the trace file (e.g. .pinpoint/ or traces.jsonl*) to .gitignore: traces contain
+    request payloads, arguments and secrets handled by the app.`;
 
 /** What `pinpoint --help` prints. Written for an agent: it is the only instruction it needs. */
 export const USAGE = `${[HEAD, ...Object.values(SECTIONS), SETUP].join("\n\n")}\n`;
@@ -259,19 +257,3 @@ export const USAGE = `${[HEAD, ...Object.values(SECTIONS), SETUP].join("\n\n")}\
 export const usageOf = (command: string): string | undefined =>
   command === "setup" ? SETUP : SECTIONS[command === "resume" ? "pause" : command];
 
-/**
- * What `pinpoint prompt` prints: lines for a project's agent instructions. Without them an agent
- * does not know traces exist, and reads the code where it could have read what ran.
- */
-export const PROMPT = `## Pinpoint: what the code did when it ran
-
-Pinpoint records this project's code as it runs. Each request, timer tick and job is a trace: every call it made with its arguments, result, error and timing, and every outgoing HTTP request. A script or a test run is recorded the same way. The command is \`pinpoint\` (\`npx usepinpoint\` where it is not installed).
-
-- Before fixing a bug or changing what the code does, record it and read the trace. Do this first, not after reading the code: what ran, in what order and with which values, is recorded.
-- Record anything that runs the code by putting \`pinpoint run\` in front of it: the dev server (\`pinpoint run pnpm dev\`), one test file (\`pinpoint run npx mocha test/users.js\`), or a few lines that reproduce the problem (\`pinpoint run node repro.js\`).
-- Then read it: \`pinpoint list\`, \`pinpoint show <trace>\` and \`pinpoint call <trace> <n>\`. \`pinpoint clear\` beforehand leaves only your run in the list.
-- When explaining a trace for a human (or when asked to group/summarize one), inspect it with \`pinpoint show\` and save named spans with \`pinpoint human <trace>\` so they can inspect it in the terminal or \`pinpoint view\`.
-- When a message names a trace and calls ("call #27 of trace 24"), open them: \`pinpoint call 24 27\`.
-- Run \`pinpoint --help\` once before the first use: it explains the output and every command.
-- Only code run under the recorder leaves traces. If \`pinpoint list\` shows nothing after a run, say so; do not go on without it.
-`;

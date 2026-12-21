@@ -114,8 +114,9 @@ test("pinpoint human saves spans via stdin, renders waterfall, expands, shows in
   const afterKeep = execFileSync(process.execPath, [cli, "human", "1", "--file", out], { encoding: "utf8" });
   assert.match(afterKeep, /\[2\] Apply SPRING10 discount/);
 
-  // Save via --json flag
-  const viaFlag = execFileSync(process.execPath, [cli, "human", "1", "--file", out, "--json", JSON.stringify({ spans: [{ title: "Whole request", calls: ["1-5"] }] })], {
+  // Save a second time, replacing the first
+  const viaFlag = execFileSync(process.execPath, [cli, "human", "1", "--file", out], {
+    input: JSON.stringify({ spans: [{ title: "Whole request", calls: ["1-5"] }] }),
     encoding: "utf8",
   });
   assert.match(viaFlag, /Saved 1 span for trace 1 \(5\/5 calls covered\)/);
@@ -135,20 +136,23 @@ test("pinpoint human validates handles, rejects bad input, and cleans up on full
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { out, records } = makeSampleTraceFile(dir);
 
-  const badHandle = spawnSync(process.execPath, [cli, "human", "1", "--file", out, "--json", JSON.stringify({ spans: [{ title: "Bad", calls: ["1-99"] }] })], {
+  const badHandle = spawnSync(process.execPath, [cli, "human", "1", "--file", out], {
+    input: JSON.stringify({ spans: [{ title: "Bad", calls: ["1-99"] }] }),
     encoding: "utf8",
   });
   assert.equal(badHandle.status, 2);
   assert.match(badHandle.stderr, /call #99 does not exist/);
 
-  const badRange = spawnSync(process.execPath, [cli, "human", "1", "--file", out, "--json", JSON.stringify({ spans: [{ title: "Bad", calls: ["4-2"] }] })], {
+  const badRange = spawnSync(process.execPath, [cli, "human", "1", "--file", out], {
+    input: JSON.stringify({ spans: [{ title: "Bad", calls: ["4-2"] }] }),
     encoding: "utf8",
   });
   assert.equal(badRange.status, 2);
   assert.match(badRange.stderr, /start is after end/);
 
   // Save on trace 1, then run full pinpoint clear -> sidecar removed too
-  execFileSync(process.execPath, [cli, "human", "1", "--file", out, "--json", JSON.stringify({ spans: [{ title: "All", calls: ["1-5"] }] })], {
+  execFileSync(process.execPath, [cli, "human", "1", "--file", out], {
+    input: JSON.stringify({ spans: [{ title: "All", calls: ["1-5"] }] }),
     encoding: "utf8",
   });
   assert.ok(existsSync(humanPath(out)));

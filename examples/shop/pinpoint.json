@@ -1,0 +1,4 @@
+{
+  "root": "checkout",
+  "out": "traces.jsonl"
+}

@@ -1,14 +1,31 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-/** Settings from the nearest `pinpoint.json`, with its paths made absolute. */
+/**
+ * Settings from the nearest `pinpoint.json`, with its paths made absolute: what a person sets once.
+ * How much a trace holds is not here: an agent changes that on a running app with `pinpoint detail`.
+ */
 export interface Project {
   /** The file the settings came from. */
   file: string;
   root?: string;
   out?: string;
+  /** False: `pinpoint run` leaves AGENTS.md and CLAUDE.md alone. */
+  agentRules?: boolean;
   /** Registered apps, by name. */
   apps?: Record<string, App>;
+}
+
+const KEYS = new Set(["$schema", "root", "out", "agentRules", "apps"]);
+
+/** What `pinpoint run` writes where there is no pinpoint.json: the defaults, spelled out so they can be changed. */
+export const STARTER = `${JSON.stringify({ root: ".", out: "traces.jsonl", agentRules: true }, null, 2)}\n`;
+
+/** Writes STARTER to `dir`/pinpoint.json and returns the project it describes. */
+export function createProject(dir: string): Project {
+  const file = path.join(dir, "pinpoint.json");
+  writeFileSync(file, STARTER, { flag: "wx" });
+  return findProject(dir)!;
 }
 
 export interface App {
@@ -63,6 +80,12 @@ export function findProject(from: string = process.cwd()): Project | undefined {
         if (value === undefined) continue;
         if (typeof value !== "string" || value === "") throw new Error(`${file}: "${key}" must be a path`);
         project[key] = path.resolve(dir, value);
+      }
+      const settings = parsed as Record<string, unknown>;
+      for (const key of Object.keys(settings)) if (!KEYS.has(key)) throw new Error(`${file}: unknown setting "${key}" (the settings are ${[...KEYS].slice(1).join(", ")})`);
+      if (settings.agentRules !== undefined) {
+        if (typeof settings.agentRules !== "boolean") throw new Error(`${file}: "agentRules" must be true or false`);
+        project.agentRules = settings.agentRules;
       }
       const apps = (parsed as Record<string, unknown>).apps;
       if (apps !== undefined) {

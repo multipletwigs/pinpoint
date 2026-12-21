@@ -34,14 +34,21 @@ const inside = (fn: Site, dir: string): boolean => dirOf(fn) === dir || dirOf(fn
 const cell = (v: number | string, width: number): string => String(v).padStart(width);
 const rate = (n: number): string => n.toFixed(n < 10 ? 1 : 0);
 
+/** The line `top` starts with: the one trace, or how many traces are counted together. */
+function heading(records: TraceRecord[], calls: number): string {
+  if (records.length === 1) return `${headline(records[0]!)}  ${calls} calls  ${records[0]!.ms ?? "?"}ms`;
+  return `${records.length} traces  ${calls} calls`;
+}
+
 /**
- * Where a trace's calls went: one row per function with how often it ran and how many calls each
+ * Where a trace's calls went (or several traces', counted together): one row per function with how often it ran and how many calls each
  * run set off beneath it, or one row per directory with how many calls ran there and how many
  * times outside code called into it. Many calls from few entries marks work that fans out;
  * `callers` then shows who sets it off. Times are left out: a call's duration includes what it
  * awaits, so time cannot be divided between functions in async code.
  */
-export function renderTop(record: TraceRecord, options: TopOptions = {}): string {
+export function renderTop(traces: TraceRecord | TraceRecord[], options: TopOptions = {}): string {
+  const records = Array.isArray(traces) ? traces : [traces];
   const wanted = options.callers?.replace(/\/+$/, "");
   let wantsDir = false;
   const rows = new Map<string, Row>();
@@ -66,14 +73,18 @@ export function renderTop(record: TraceRecord, options: TopOptions = {}): string
   const without = (options.without ?? []).map((w) => w.replace(/\/+$/, ""));
   const hasWithout = without.length > 0;
   const left = (fn: Site): boolean => hasWithout && without.some((w) => siteMatches(fn, w) || inside(fn, w));
-  const numbered = numberedCalls(record);
-  const start = options.under === undefined ? record.tree : numbered[options.under - 1];
-  if (!start) return `no call #${options.under} in this trace (handles run from #1 to #${numbered.length})`;
-  const total = options.under === undefined ? record.calls : 1 + all(start);
+  let start: TraceNode | undefined;
+  if (options.under !== undefined) {
+    if (records.length !== 1) return "--under names a call in one trace; give the trace instead of all";
+    const numbered = numberedCalls(records[0]!);
+    start = numbered[options.under - 1];
+    if (!start) return `no call #${options.under} in this trace (handles run from #1 to #${numbered.length})`;
+  }
+  const total = start ? 1 + all(start) : records.reduce((sum, r) => sum + r.calls, 0);
   let unnamed = 0;
   let leftOut = 0;
   // Single O(N) bottom-up pass: returns the number of non-excluded calls beneath `n`.
-  (function visit(n: TraceNode, parent: TraceNode | undefined): number {
+  const visit = (n: TraceNode, parent: TraceNode | undefined): number => {
     if (hasWithout && left(n.fn)) {
       leftOut += 1 + all(n);
       return 0;
@@ -101,11 +112,13 @@ export function renderTop(record: TraceRecord, options: TopOptions = {}): string
     }
     add(n.fn, parent?.fn, 1, under);
     return under;
-  })(start, undefined);
+  };
+  for (const root of start ? [start] : records.map((r) => r.tree)) visit(root, undefined);
 
   const limit = options.limit ?? 20;
-  const out = [`${headline(record)}  ${record.calls} calls  ${record.ms ?? "?"}ms`];
-  if (options.under !== undefined) out.push(`under #${options.under} ${place(start.fn)}: ${total} calls`);
+  const where = records.length === 1 ? "this trace" : "these traces";
+  const out = [heading(records, records.reduce((sum, r) => sum + r.calls, 0))];
+  if (start) out.push(`under #${options.under} ${place(start.fn)}: ${total} calls`);
   if (without.length) out.push(`without ${without.join(", ")}: ${leftOut} calls left out, ${total - leftOut} remain`);
   const print = (found: Row[], line: (r: Row) => string): void => {
     for (const r of found.slice(0, limit)) out.push(line(r));
@@ -114,7 +127,7 @@ export function renderTop(record: TraceRecord, options: TopOptions = {}): string
   if (wanted !== undefined) {
     const found = [...callers.values()].sort((a, b) => b.extra - a.extra);
     const times = found.reduce((sum, r) => sum + r.calls, 0);
-    if (!found.length) out.push(wantsDir ? `nothing outside ${wanted} calls into it in this trace` : `no call to ${wanted}, and no call into a directory of that name, is in this trace`);
+    if (!found.length) out.push(wantsDir ? `nothing outside ${wanted} calls into it in ${where}` : `no call to ${wanted}, and no call into a directory of that name, is in ${where}`);
     else {
       out.push(wantsDir ? `${wanted} was called into ${times} times from outside:` : `${wanted} ran ${times} times, called by:`);
       out.push(`${cell("times", 7)}  ${cell("calls set off", 13)}  ${wantsDir ? "caller  calls  function" : "caller"}`);
@@ -128,8 +141,105 @@ export function renderTop(record: TraceRecord, options: TopOptions = {}): string
     print([...rows.values()].sort((a, b) => b.calls - a.calls), (r) => `${cell(r.calls, 7)}  ${cell(rate(r.extra / r.calls), 10)}  ${r.label}`);
   }
   if (unnamed > 0) {
-    const url = record.inbound ? ` --url ${record.inbound.url.split("?")[0]}` : "";
-    out.push("", `${unnamed} of the ${total} calls ran inside counted calls and have no name in this trace, so they are in no row.`, `For complete numbers: pinpoint detail full${url}, then run it again.`);
+    const inbound = records.length === 1 ? records[0]!.inbound : undefined;
+    const url = inbound ? ` --url ${inbound.url.split("?")[0]}` : "";
+    out.push("", `${unnamed} of the ${total} calls ran inside counted calls and have no name in ${where}, so they are in no row.`, `For complete numbers: pinpoint detail full${url}, then run it again.`);
+  }
+  return out.join("\n");
+}
+
+export interface ByOptions {
+  /** The function whose calls are grouped: a name, or file:line. */
+  fn: string;
+  /** What to group them by, in order: "result", "args", or the name of a field in the arguments (else in the result). */
+  by: string[];
+  limit?: number;
+}
+
+const BY_VALUE = 60;
+const clip = (s: string): string => (s.length > BY_VALUE ? `${s.slice(0, BY_VALUE - 1)}…` : s);
+
+/** The value of `field` in a value preview (`{type:"node.updated", n:3}`), or undefined if it has none. */
+function field(preview: string | undefined, name: string): string | undefined {
+  if (preview === undefined) return undefined;
+  const key = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`(?:^|[{,]\\s*)${key}:("(?:[^"\\\\]|\\\\.)*"|\\{[^}]*\\}|\\[[^\\]]*\\]|[^,}\\]]+)`).exec(preview);
+  return m?.[1]?.trim();
+}
+
+/**
+ * What a call returned, as a kind: a short value as is, an object or list as its shape (`{…}`,
+ * `Order {…}`, `[…]`), or "threw" and the error's first line. A field name in --by tells objects apart.
+ */
+function result(n: { ret?: string; err?: string }): string {
+  if (n.err !== undefined) return `threw ${clip(n.err.split("\n")[0]!)}`;
+  if (n.ret === undefined) return "(still running)";
+  const shape = /^([\w$]*\s*)([{[])/.exec(n.ret);
+  return shape ? `${shape[1]}${shape[2] === "{" ? "{…}" : "[…]"}` : clip(n.ret);
+}
+
+/**
+ * The calls to one function, counted by what they were given or returned: the questions "how many
+ * of these returned null?" or "which event types got through?" without a script. Calls that were
+ * only counted (×N) kept no values, so they are reported apart, with the command that writes them.
+ */
+export function renderBy(records: TraceRecord[], options: ByOptions): string {
+  const groups = new Map<string, number>();
+  let ran = 0;
+  let unknown = 0;
+  /** Every function the name matched, with how often it ran: a name can belong to several. */
+  const sites = new Map<string, number>();
+  const saw = (fn: Site, calls: number): void => {
+    sites.set(place(fn), (sites.get(place(fn)) ?? 0) + calls);
+  };
+  /** The written call whose counted calls to the function were most, for the hint. */
+  const holders = new Map<string, number>();
+  const part = (key: string, n: { args?: string; full?: { args?: string; out?: string }; ret?: string; err?: string }): string => {
+    if (key === "result") return result(n);
+    if (key === "args") return clip(n.full?.args ?? n.args ?? "");
+    return field(n.full?.args ?? n.args, key) ?? field(n.full?.out ?? n.ret, key) ?? `(no ${key})`;
+  };
+  const visit = (n: TraceNode): void => {
+    if (siteMatches(n.fn, options.fn)) {
+      saw(n.fn, 1);
+      ran++;
+      const label = options.by.map((k) => part(k, n)).join("  ");
+      groups.set(label, (groups.get(label) ?? 0) + 1);
+    }
+    for (const h of n.hidden ?? []) {
+      if (!siteMatches(h.fn, options.fn)) continue;
+      saw(h.fn, h.calls);
+      ran += h.calls;
+      unknown += h.calls;
+      holders.set(n.fn.name, (holders.get(n.fn.name) ?? 0) + h.calls);
+    }
+    for (const f of n.hiddenInside ?? []) {
+      if (!siteMatches(f.fn, options.fn)) continue;
+      saw(f.fn, f.calls);
+      ran += f.calls;
+      unknown += f.calls;
+      holders.set(n.fn.name, (holders.get(n.fn.name) ?? 0) + f.calls);
+    }
+    n.children.forEach(visit);
+  };
+  records.forEach((r) => visit(r.tree));
+  const where = records.length === 1 ? "this trace" : `${records.length} traces`;
+  if (!sites.size) return `no call to ${options.fn} is in ${where}`;
+  const limit = options.limit ?? 20;
+  if (sites.size > 1) {
+    const found = [...sites].sort((a, b) => b[1] - a[1]);
+    const out = [`${options.fn} names ${found.length} functions in ${where}; give one as file:line:`, ...found.slice(0, limit).map(([label, times]) => `${cell(times, 7)}  ${label}`)];
+    if (found.length > limit) out.push(`(${limit} of ${found.length} shown; --limit ${found.length} for all)`);
+    return out.join("\n");
+  }
+  const out = [`${[...sites.keys()][0]} ran ${ran} ${ran === 1 ? "time" : "times"} in ${where}; by ${options.by.join(", ")}:`];
+  const found = [...groups].sort((a, b) => b[1] - a[1]);
+  if (found.length) out.push(`${cell("times", 7)}  ${options.by.join("  ")}`);
+  for (const [label, times] of found.slice(0, limit)) out.push(`${cell(times, 7)}  ${label}`);
+  if (found.length > limit) out.push(`(${limit} of ${found.length} shown; --limit ${found.length} for all)`);
+  if (unknown) {
+    const holder = [...holders].sort((a, b) => b[1] - a[1])[0]![0];
+    out.push("", `${unknown} of the ${ran} were only counted (×N), so their values were not kept. "pinpoint detail full --fn ${holder}", then run it again, writes them.`);
   }
   return out.join("\n");
 }
