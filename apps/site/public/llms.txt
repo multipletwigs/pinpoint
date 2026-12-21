@@ -73,7 +73,7 @@ Verify the saved steps with `pinpoint human <trace> --expand all`. Users can exp
 | `pinpoint human <trace> [--expand all]` | Save named spans from JSON on stdin or read the saved steps and their underlying calls. |
 | `pinpoint call [<trace>] <n> [--max <chars>]` | Full nested arguments, return/error, and request/response bodies for call `#n`. |
 | `pinpoint find <text> [<trace>]` | Locate any ID, URL, payload, or value across traces. |
-| `pinpoint top [<trace>\|all] [--since <time>] [--dirs] [--callers <name>] [--without <names>] [--fn <name> --by <what>]` | Call counts per function or directory and what fanned them out; `all` counts every trace together; `--fn x --by result` (or a field name like `type`) counts one function's calls by value. |
+| `pinpoint top [<trace>\|all] [--since <time>] [--dirs] [--callers <name>] [--without <names>] [--fn <name> --by <what>] [--threw]` | Call counts per function or directory and what fanned them out; `all` counts every trace together; `--fn x --by result` (or a field name like `type`) counts one function's calls by value; `--threw` lists the calls that threw where the error began and the generators that did not finish, each with a `pinpoint call` to open. |
 | `pinpoint diff <traceA> <traceB> [--values]` | Earliest differences between two runs (calls, counts, errors, HTTP, timing). |
 | `pinpoint detail full [--fn <name>] [--url <part>] [--app <name>]` | Record every call (including quick calls) on the next matching trace without restarting. |
 | `pinpoint clear [--keep <n>]` | Delete traces (or keep newest `n`). Clear before reproducing and when file grows large. |

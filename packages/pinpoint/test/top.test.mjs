@@ -159,3 +159,13 @@ test("top --callers names calls whose callers were not kept, instead of saying t
   assert.match(inner, /To see who calls watch\.ts:5: pinpoint detail full --url \/orders\/1, then run it again\./);
   assert.match(top(out, "--callers", "filterEvent").out, /filterEvent ran 5 times, called by:/);
 });
+
+test("top --threw lists where errors began, with a call to open", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pinpoint-top-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = traceFile(dir, { traces: 4, detail: "full" });
+  const out = top(file, "all", "--threw").out;
+  assert.match(out, /^1 call in 4 traces threw where the error began:/);
+  assert.match(out, /^\s+1 {2}filterEvent events\.ts:30 {2}— {2}Error: closed stream {2}— {2}pinpoint call 4 6$/m);
+  assert.match(top(file, "1", "--threw").out, /^Nothing threw in this trace, and no generator was left unfinished\./);
+});

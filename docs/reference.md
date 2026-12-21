@@ -96,6 +96,12 @@ pinpoint top all --fn src/stream.ts:295 --by type,result  # by the type field of
 
 `--by result` groups by kind: a short value as is, an object as `{…}`, an error as `threw` and its first line. Any other word is a field name, looked up in the arguments and then in the result. A name that several functions share is refused with the list of them, to pick one by `file:line`. Calls that were only counted kept no values; `top` says how many, and which `pinpoint detail full --fn` command writes them.
 
+`--threw` lists what went wrong, counted where it began: calls that threw while nothing under them did, and generators that did not finish, which is how a failure or an interruption shows in Effect code. Rows are grouped by function and error, and each ends with a `pinpoint call` that opens one of them:
+
+```sh
+pinpoint top all --threw --since 10m   # 1  filterEvent events.ts:30  —  Error: closed stream  —  pinpoint call 4 6
+```
+
 ### What becomes a trace
 
 - **A request:** every call made while handling one incoming HTTP request.

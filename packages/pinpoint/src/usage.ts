@@ -122,7 +122,7 @@ const SECTIONS: Record<string, string> = {
     Searches arguments, results, outgoing URLs and bodies, and function names. Without <trace>
     it searches every trace. Each hit names the trace and the call, ready for "pinpoint call".`,
   top: `pinpoint top [<trace>|all] [--since <time>] [--last <n>] [--under <n>] [--dirs]
-           [--callers <name>] [--without <name>,...] [--fn <name> --by <what>] [--limit <n>] [--app <name>]
+           [--callers <name>] [--without <name>,...] [--fn <name> --by <what>] [--threw] [--limit <n>] [--app <name>]
     One row per function: how often it ran and how many calls each run set off beneath it
     ("under each"). Sorted by how often it ran.
     all          count every trace together; --since and --last (as in "pinpoint list") choose
@@ -140,6 +140,10 @@ const SECTIONS: Record<string, string> = {
                  --by type,result  both, one row per pair
                  --by args         the arguments as a whole
                  e.g. pinpoint top all --fn filterEvent --by type,result
+    --threw      what went wrong: calls that threw where the error began (not the calls it passed
+                 through), and generators that did not finish (how an Effect failure or
+                 interruption shows), by function and error, each with a "pinpoint call" to open.
+                 e.g. pinpoint top all --threw --since 10m
     Of the calls inside counted (×N) calls only the functions called most are named, and their
     values are not kept, so for complete numbers record again after "pinpoint detail full".`,
   diff: `pinpoint diff <trace> <trace> [--values] [--limit <n>] [--app <name>]

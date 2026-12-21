@@ -1,7 +1,7 @@
 import type { TraceRecord } from "../types.ts";
 import type { CallOptions } from "./tree.ts";
 import { numberedCalls, renderCall, renderTree } from "./tree.ts";
-import { renderBy, renderTop } from "./top.ts";
+import { renderBy, renderThrew, renderTop } from "./top.ts";
 import { renderDiff } from "./diff.ts";
 import { renderFind, renderList, selectTraces } from "./list.ts";
 import { size, type TraceFile } from "./tracefile.ts";
@@ -165,7 +165,7 @@ function find(argv: string[], load: Open): string {
 }
 
 function top(argv: string[], load: Open): string {
-  const { flags, rest } = parseArgs(argv, ["file", "app", "since", "last", "callers", "without", "under", "fn", "by", "limit"], ["dirs"]);
+  const { flags, rest } = parseArgs(argv, ["file", "app", "since", "last", "callers", "without", "under", "fn", "by", "limit"], ["dirs", "threw"]);
   if (rest.length > 1) fail(`unexpected argument ${rest[1]}`);
   const which = rest[0] ?? (flags.since !== undefined || flags.last !== undefined ? "all" : "last");
   if (which !== "all" && (flags.since !== undefined || flags.last !== undefined)) fail('--since and --last choose traces for "all": pinpoint top all --since 5m');
@@ -182,7 +182,9 @@ function top(argv: string[], load: Open): string {
   const records = indices.map((i) => file.record(i));
   const limit = wholeNumber("--limit", flags.limit, 1);
   const text =
-    flags.fn !== undefined
+    flags.threw !== undefined
+      ? renderThrew(records, indices.map((i) => i + 1), { limit })
+      : flags.fn !== undefined
       ? renderBy(records, { fn: flags.fn, by: flags.by!.split(",").map((b) => b.trim()).filter(Boolean), limit })
       : renderTop(records, { dirs: flags.dirs !== undefined, callers: flags.callers, without: flags.without?.split(",").filter(Boolean), under: wholeNumber("--under", flags.under, 1), limit });
   if (which === "all" || file.count < 2 || flags.under !== undefined) return text;

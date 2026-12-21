@@ -250,3 +250,60 @@ export function renderBy(records: TraceRecord[], options: ByOptions): string {
   }
   return out.join("\n");
 }
+
+/**
+ * What went wrong, across the traces, counted where it began: calls that threw while nothing written
+ * under them did, and generators that did not finish (in Effect code, how a failure or an
+ * interruption shows: Effect drops the generator it passes through) while none under them was
+ * dropped. Grouped by function and error, each row with one place to open with "pinpoint call".
+ * `numbers` are the traces' numbers in the file, in the order of `records`.
+ */
+export function renderThrew(records: TraceRecord[], numbers: number[], options: { limit?: number } = {}): string {
+  const threw = new Map<string, { times: number; label: string; error: string; at: string }>();
+  const dropped = new Map<string, { times: number; label: string; error: string; at: string }>();
+  let threwBegan = 0;
+  let passed = 0;
+  let droppedBegan = 0;
+  const count = (into: Map<string, { times: number; label: string; error: string; at: string }>, n: TraceNode, error: string, at: string): void => {
+    const key = `${place(n.fn)}\u0000${error}`;
+    const row = into.get(key) ?? { times: 0, label: place(n.fn), error, at };
+    row.times++;
+    into.set(key, row);
+  };
+  records.forEach((record, i) => {
+    let handle = 0;
+    // Pre-order, so the handles are the ones "pinpoint show" and "pinpoint call" use.
+    const visit = (n: TraceNode): void => {
+      handle++;
+      const at = `pinpoint call ${numbers[i]} ${handle}`;
+      if (n.err !== undefined) {
+        if (n.children.some((c) => c.err !== undefined)) passed++;
+        else {
+          threwBegan++;
+          count(threw, n, clip(n.err.split("\n")[0]!), at);
+        }
+      } else if (n.dropped && !n.children.some((c) => c.dropped || c.err !== undefined)) {
+        droppedBegan++;
+        count(dropped, n, "did not finish", at);
+      }
+      n.children.forEach(visit);
+    };
+    visit(record.tree);
+  });
+  const where = records.length === 1 ? "this trace" : `${records.length} traces`;
+  if (!threwBegan && !droppedBegan) return `Nothing threw in ${where}, and no generator was left unfinished.`;
+  const limit = options.limit ?? 20;
+  const out: string[] = [];
+  const table = (rows: Map<string, { times: number; label: string; error: string; at: string }>, heading: string, error: boolean): void => {
+    const found = [...rows.values()].sort((a, b) => b.times - a.times);
+    out.push(heading, `${cell("times", 7)}  function${error ? "  —  error" : ""}  —  one of them`);
+    for (const r of found.slice(0, limit)) out.push(`${cell(r.times, 7)}  ${r.label}${error ? `  —  ${r.error}` : ""}  —  ${r.at}`);
+    if (found.length > limit) out.push(`(${limit} of ${found.length} shown; --limit ${found.length} for all)`);
+  };
+  if (threwBegan) table(threw, `${threwBegan} ${threwBegan === 1 ? "call" : "calls"} in ${where} threw where the error began${passed ? `; ${passed} more passed one up` : ""}:`, true);
+  if (droppedBegan) {
+    if (out.length) out.push("");
+    table(dropped, `${droppedBegan} ${droppedBegan === 1 ? "generator" : "generators"} in ${where} did not finish, where it began (in Effect code: a failure or an interruption passed through):`, false);
+  }
+  return out.join("\n");
+}
