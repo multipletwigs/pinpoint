@@ -3,6 +3,7 @@ import { escape, reducedMotion, wait, whenSeen } from "./dom";
 import { HARNESSES, type Harness } from "./harnesses";
 import "./style.css";
 import "./view";
+import "./factory";
 
 /**
  * One tab of the example: a source file, what one Pinpoint command prints for a run of it, and
@@ -44,29 +45,29 @@ const EXAMPLES: Example[] = [
     ask: "GET /transfer?org=acme&amount=5000 returned 400, but amount=250 works. Why?",
     answer: "Both goroutines ran inside createTransfer: fetchQuote returned price 42, while checkLimits returned false because 5000 exceeds MaxLimit 1000 (main.go:12). Amount 250 passed checkLimits and committed tx_go_9001. Raise acme's limit or return a clearer error code.",
     code: lines(`func handleTransfer(w http.ResponseWriter, r *http.Request) {
-  res, err := createTransfer(r.Context(), q(r, "org"), num(r, "amount"))
+  res, err := createTransfer(q(r, "org"), num(r, "amount"))
   writeJSON(w, res, err)
 }
 
-func createTransfer(ctx context.Context, org string, amount int) (*Tx, error) {
+func createTransfer(org string, amount int) (*Tx, error) {
   var wg sync.WaitGroup
   var price int
   var ok bool
   wg.Add(2)
-  go func() { defer wg.Done(); price = fetchQuote(ctx, org) }()
-  go func() { defer wg.Done(); ok = checkLimits(org, amount) }()
+  go func() { price = fetchQuote(org); wg.Done() }()
+  go func() { ok = checkLimits(org, amount); wg.Done() }()
   wg.Wait()
   if !ok {
-    return nil, fmt.Errorf("org %s amount %d over limit 1000", org, amount)
+    return nil, fmt.Errorf(errLimit, org, amount)
   }
-  return commitLedger(ctx, org, price)
+  return commitLedger(org, price)
 }`),
     trace: [
       ["api  GET /transfer?org=acme&amount=5000", " → 400  6/7 calls"],
       ["  #1 handleTransfer main.go:1(…)", "  8ms"],
-      ["    #2 createTransfer :6(Context{…}, \"acme\", 5000)", " ✗ org acme amount 5000 over limit 1000  8ms"],
+      ["    #2 createTransfer :6(\"acme\", 5000)", " ✗ org acme amount 5000 over limit 1000  8ms"],
       ["      #3 createTransfer.go→ :11()", "  8ms"],
-      ["        #4 fetchQuote price.go:18(Context{…}, \"acme\")", " → 42  8ms"],
+      ["        #4 fetchQuote price.go:18(\"acme\")", " → 42  8ms"],
       ["          ⇢ GET https://price.example.com/price?org=acme", " → 200  +0.12ms 8ms"],
       ["", "            res {\"price\":42,\"currency\":\"USD\"}"],
       ["      #5 createTransfer.go→ :12()", "  7ms"],
@@ -74,7 +75,7 @@ func createTransfer(ctx context.Context, org string, amount int) (*Tx, error) {
     ],
     steps: [[1, "s0", "s1"], [2], [6, "s2"], [10], [11, "s3", "s4", "s5"], [12, "s7", "s8"], [11, "e5", "e6", "e4", "e3"], [12, "e8", "e7"], [13], [14], [15, "e2"], [3, "e1"], [0, "e0"]],
     before: [["pinpoint list", "  1  14:39:04  api  GET /transfer?org=acme&amount=250 → 200  8/15 calls  15.44ms", "  2  14:39:04  api  GET /transfer?org=acme&amount=5000 → 400  6/7 calls  8.42ms", "", "2 traces, 4.8 KB."]],
-    after: [["pinpoint diff 1 2", "A 1  api  GET /transfer?org=acme&amount=250 → 200  15 calls  15.44ms", "B 2  api  GET /transfer?org=acme&amount=5000 → 400  7 calls  8.42ms", "! A is GET /transfer → 200  |  B is GET /transfer → 400", "3 differences, 6 calls compared:", "  ! createTransfer main.go:6  A#2 returned Tx{…}  |  B#2 threw org acme amount 5000 over limit 1000", "  - A#7 commitLedger ledger.go:24(Context{…}, \"acme\", 42)  (A only)  in createTransfer", "  - hashLeg main.go:22 ×5  (A only, counted)  in createTransfer", "Arguments and returned values are not compared; --values adds them."]],
+    after: [["pinpoint diff 1 2", "A 1  api  GET /transfer?org=acme&amount=250 → 200  15 calls  15.44ms", "B 2  api  GET /transfer?org=acme&amount=5000 → 400  7 calls  8.42ms", "! A is GET /transfer → 200  |  B is GET /transfer → 400", "3 differences, 6 calls compared:", "  ! createTransfer main.go:6  A#2 returned Tx{…}  |  B#2 threw org acme amount 5000 over limit 1000", "  - A#7 commitLedger ledger.go:24(\"acme\", 42)  (A only)  in createTransfer", "  - hashLeg main.go:22 ×5  (A only, counted)  in createTransfer", "Arguments and returned values are not compared; --values adds them."]],
   },
   {
     tab: "Express",
@@ -98,7 +99,7 @@ async function customerOf(order: Order | null) {
   return customer?.name ?? "guest";
 }
 
-const priceOf = (order: Order) => order.qty * PRICES[order.item];`),
+const priceOf = (o: Order) => o.qty * PRICES[o.item];`),
     trace: [
       ["api  GET /orders/7", " → 500  6/6 calls"],
       ["  #1 get(\"/orders/:id\")→ server.ts:4(…)", " ✗ from #6  13ms"],
@@ -303,7 +304,7 @@ async function profile(user: User) {
   Effect.runPromise(safe).then((body) => send(res, body));
 });
 
-const dashboard = Effect.fn("dashboard")(function* (id: string) {
+const dashboard = Effect.fn("dashboard")(function* (id: Id) {
   const user = yield* loadUser(id);
   const orders = yield* loadOrders(id);
   return { name: user.name, orders: orders.length };
@@ -639,3 +640,17 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")
     }
   });
 }
+
+// The sheet scrolls up over the hero; cut off what it has covered, so nothing of the hero (a button's shadow) shows past its edges.
+const heroEl = document.querySelector<HTMLElement>(".hero")!;
+const coverHero = (): void => {
+  const covered = getComputedStyle(heroEl).position === "sticky" ? Math.min(scrollY, heroEl.offsetHeight) : 0;
+  heroEl.style.clipPath = covered > 0 ? `inset(0 0 ${covered}px 0)` : "";
+};
+addEventListener("scroll", coverHero, { passive: true });
+addEventListener("resize", coverHero);
+coverHero();
+
+// The hero stays where it is under the sheet. When focus moves back into it, the page returns to the top so it is not hidden.
+document.querySelector(".hero")!.addEventListener("focusin", () => scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" }));
+

@@ -5,32 +5,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pinpoint: show your coding agent what the code did</title>
 <meta name="description" content="Records every function call in Node.js and Go runtimes, with its arguments, result and timing, and lets a coding agent read it from the command line.">
+<meta property="og:site_name" content="Pinpoint">
 <meta property="og:title" content="Pinpoint">
 <meta property="og:description" content="Show your agent what the code did, with Pinpoint context.">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fcfcfc">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161616">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath shape-rendering='crispEdges' fill='%2319a974' d='M3 1h8v2H3zM3 3h2v4H3zM11 3h2v4h-2zM3 7h8v2H3zM3 9h2v6H3z'/%3E%3C/svg%3E">
 <link rel="alternate" type="text/markdown" href="/llms.txt">
 <script type="module" src="/src/main.ts"></script>
 </head>
 <body>
-<div class="guides" aria-hidden="true"></div>
-<div class="fade" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<header class="title">
-  <div>
-    <p class="mark">Pinpoint</p>
-    <h1><span>You Need</span> <span>Pinpoint</span> <span>Context</span></h1>
-  </div>
-</header>
-<main>
-  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="copy-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
-      <rect x="5" y="1" width="10" height="10" rx="1.6"/>
-      <path opacity=".5" d="M3 5H2.5A1.5 1.5 0 0 0 1 6.5v7A1.5 1.5 0 0 0 2.5 15h7a1.5 1.5 0 0 0 1.5-1.5V13"/>
-    </symbol>
-  </svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="copy-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+    <rect x="5" y="1" width="10" height="10" rx="1.6"/>
+    <path opacity=".5" d="M3 5H2.5A1.5 1.5 0 0 0 1 6.5v7A1.5 1.5 0 0 0 2.5 15h7a1.5 1.5 0 0 0 1.5-1.5V13"/>
+  </symbol>
+</svg>
 
-  <article class="sheet">
-    <h2>Stop your agent from lying. Give it undeniable runtime evidence.</h2>
+<!-- A small factory behind the headline: each machine is a function, each crate a request, and the pin marks the call that explains it. Hover a machine for its call; click one to move the pin. -->
+<div class="scene" aria-hidden="true"><canvas></canvas></div>
+
+<!-- The nav stays at the top of the window, under the sheet, which covers it as the page scrolls. -->
+<header class="masthead">
+  <nav class="top" aria-label="Pinpoint">
+    <a class="mark" href="/">made with ❤️ by bashtwigs</a>
+    <a href="https://www.npmjs.com/package/usepinpoint">npm</a>
+    <a href="https://pkg.go.dev/github.com/multipletwigs/pinpoint/packages/pinpoint-go">go</a>
+    <a href="/llms.txt">llms.txt</a>
+  </nav>
+</header>
+
+<header class="hero">
+  <div>
+    <h1><span>You Need</span> <span><em>Pinpoint</em></span> <span>Context</span></h1>
+    <p class="lede"><span>Stop your agent from lying.</span> <span>Give it undeniable runtime evidence.</span></p>
     <div class="actions">
       <button type="button" data-copy="agent-prompt">
         <svg aria-hidden="true"><use href="#copy-icon"/></svg>
@@ -41,35 +50,29 @@
         GitHub
       </a>
     </div>
+  </div>
+</header>
 
-    <h3>How it works</h3>
+<main>
+  <article class="sheet">
+    <h2>How it works</h2>
     <ol>
       <li>Run <code>npx usepinpoint run pnpm dev</code> or <code>npx usepinpoint run go run .</code></li>
-      <li>Use your app as usual. Pinpoint records a local trace of each request or job.</li>
-      <li>Ask how something works. Your agent can cite the exact calls, arguments and results.</li>
+      <li>Use your app as usual. Pinpoint records a local runtime trace of each Node or Go process.</li>
+      <li>Ask anything. Every answer comes with runtime evidence your agent can cite.</li>
+      <li>Trust the answer. No guessing from the source: each claim points at a call you can open.</li>
     </ol>
-
-    <h3>Install</h3>
-    <p class="label">Paste this prompt into your coding agent:</p>
-    <div class="run agent-prompt">
-      <p id="agent-prompt">Read https://pinpoint-orpin.vercel.app/llms.txt, then use Pinpoint to trace this project. Explain the flow in plain English. Use pinpoint human to group each trace’s calls into named steps I can expand. Back each step with trace and call numbers, arguments and results. Tell me what the trace can’t show. Ask before changing code.</p>
-      <button type="button" data-copy="agent-prompt" aria-label="Copy prompt"><svg aria-hidden="true"><use href="#copy-icon"/></svg></button>
-    </div>
-    <p class="label" id="manual-install">Or install it yourself</p>
-    <div class="managers" role="radiogroup" aria-label="Package manager">
-      <label><input type="radio" name="manager" value="bun add" checked>bun</label>
-      <label><input type="radio" name="manager" value="pnpm add">pnpm</label>
-      <label><input type="radio" name="manager" value="yarn add">yarn</label>
-      <label><input type="radio" name="manager" value="npm install">npm</label>
-    </div>
-    <div class="run install-command">
-      <span class="dim" aria-hidden="true">$</span><code id="install">bun add -D usepinpoint</code>
-      <button type="button" data-copy="install"><span aria-live="polite">Copy</span></button>
+    <div class="works">
+      <span>Drop-in support for</span>
+      <div class="marquee">
+        <ul><li>Node.js</li><li>Go</li><li>net/http</li><li>Express</li><li>Hono</li><li>Fastify</li><li>Koa</li><li>Next.js</li><li>Effect</li></ul>
+        <ul aria-hidden="true"><li>Node.js</li><li>Go</li><li>net/http</li><li>Express</li><li>Hono</li><li>Fastify</li><li>Koa</li><li>Next.js</li><li>Effect</li></ul>
+      </div>
     </div>
 
     <hr>
 
-    <h3>Watch an agent read a trace</h3>
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="m8 10 2.5 2L8 14m4.5 0H16"/></svg>Watch an agent read a trace</h2>
     <p>Pick an app to see which calls explain the difference between two runs.</p>
     <div class="tabs" id="tabs" role="tablist" aria-label="Example app"></div>
     <div class="demo" id="demo">
@@ -89,17 +92,44 @@
 
     <hr>
 
-    <h3>See it yourself with pinpoint view</h3>
-    <p>Your agent can use <code>pinpoint human</code> to group calls into named steps. Open any step to see the calls behind it.</p>
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/></svg>Install</h2>
+    <p class="label">Paste this prompt into your coding agent:</p>
+    <div class="run agent-prompt">
+      <p id="agent-prompt">Read https://usepinpoint.dev/llms.txt, then use Pinpoint to trace this project. Every claim you make must be backed by a Pinpoint trace: cite the trace and call numbers, arguments and results. Use every Pinpoint command that helps you check an answer, such as find, diff and top, until you are confident in it.</p>
+      <button type="button" data-copy="agent-prompt" aria-label="Copy prompt"><svg aria-hidden="true"><use href="#copy-icon"/></svg></button>
+    </div>
+    <p class="label" id="manual-install">Or install it yourself</p>
+    <div class="managers" role="radiogroup" aria-label="Package manager">
+      <label><input type="radio" name="manager" value="bun add" checked>bun</label>
+      <label><input type="radio" name="manager" value="pnpm add">pnpm</label>
+      <label><input type="radio" name="manager" value="yarn add">yarn</label>
+      <label><input type="radio" name="manager" value="npm install">npm</label>
+    </div>
+    <div class="run install-command">
+      <span class="dim" aria-hidden="true">$</span><code id="install">bun add -D usepinpoint</code>
+      <button type="button" data-copy="install"><span aria-live="polite">Copy</span></button>
+    </div>
+
+    <hr>
+
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75"/></svg>If you prefer an interface</h2>
+    <p>Open your traces in the browser to scrub the timeline and open any call. Your agent can group each trace into explainable chunks, so you can understand what ran without reading every call.</p>
     <div class="run">
       <span class="dim">$</span><code id="viewer-command">npx usepinpoint view</code>
       <button type="button" data-copy="viewer-command" aria-label="Copy viewer command"><svg aria-hidden="true"><use href="#copy-icon"/></svg></button>
     </div>
     <p class="label">Watch the checkout calls group into a flow. Switch between carts 42 and 41 to see where they diverge.</p>
     <div class="view" id="view"></div>
+
+    <hr>
+
+    <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.7"/><path d="M12 17h.01"/></svg>Why I built this</h2>
+    <p>I am becoming increasingly anxious about how hand-wavy models are becoming. Based on my transcripts, frontier harnesses tend to give conclusions without investigating everything, which often lead to reversals when probed to do so.</p>
+    <p><a href="https://github.com/poteto">Poteto</a> was right, you need to tend to your verification loop, and Pinpoint context is a small section of my garden that I'd like to share with you today.</p>
+    <p>With this, expect up to 100% more concrete conclusions made by AI :) Benchmarks coming soon. <a href="https://github.com/multipletwigs/pinpoint/issues">Feedback appreciated!</a></p>
   </article>
 
-  <footer>MIT licensed. <a href="https://www.npmjs.com/package/usepinpoint">usepinpoint</a> on npm. Source on <a href="https://github.com/multipletwigs/pinpoint">GitHub</a>. Agent docs in <a href="/llms.txt">llms.txt</a>.</footer>
+  <footer>Made with ❤️ by bashtwigs. MIT licensed. <a href="https://www.npmjs.com/package/usepinpoint">usepinpoint</a> on npm. Source on <a href="https://github.com/multipletwigs/pinpoint">GitHub</a>. Agent docs in <a href="/llms.txt">llms.txt</a>.</footer>
 </main>
 </body>
 </html>
