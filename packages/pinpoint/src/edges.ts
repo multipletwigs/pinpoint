@@ -76,11 +76,37 @@ function rpcMethod(body: string | undefined): string | undefined {
 interface HttpClientMessage {
   request: ClientRequest;
   response?: IncomingMessage;
+  error?: unknown;
 }
 interface HttpServerMessage {
   request: IncomingMessage;
   response: ServerResponse;
 }
+
+/**
+ * Where a `node:http` request went. A ClientRequest does not say its port, except in the Host header
+ * Node writes itself. A Host the app set may name another place, so then the port is the `port` of
+ * the connection, once there is one.
+ */
+function urlOf(request: ClientRequest, port?: number): string {
+  const host = request.host.includes(":") && !request.host.startsWith("[") ? `[${request.host}]` : request.host;
+  // Node writes "Host"; a header passed on from an incoming request is "host".
+  const header = request.getRawHeaderNames().includes("Host") ? String(request.getHeader("host")) : "";
+  const standard = request.protocol === "https:" ? 443 : 80;
+  const authority = header === host || header.startsWith(`${host}:`) ? header : port && port !== standard ? `${host}:${port}` : host;
+  return `${request.protocol}//${authority}${request.path}`;
+}
+
+interface NetError {
+  message?: unknown;
+  port?: number;
+  /** One per address tried, when a name has several. The message of the whole is then empty. */
+  errors?: NetError[];
+}
+const errorText = (error: unknown): string => {
+  const { message, errors } = (error ?? {}) as NetError;
+  return String(message || errors?.map((e) => e.message).join(", ") || error);
+};
 
 const on = <T>(channel: string, handler: (message: T) => void): void =>
   diagnostics.subscribe(channel, (message) => handler(message as T));
@@ -92,6 +118,10 @@ export function installEdges(runtime: Runtime): void {
   const start = (key: object, edge: Edge): void => {
     edgeOf.set(key, edge);
     runtime.addEdge(edge);
+  };
+  const fail = (edge: Edge, error: unknown): void => {
+    edge.error = errorText(error);
+    edge.tEnd = now();
   };
 
   on<UndiciMessage>("undici:request:create", ({ request }) =>
@@ -145,19 +175,30 @@ export function installEdges(runtime: Runtime): void {
   on<UndiciMessage>("undici:request:error", ({ request, error }) => {
     const edge = edgeOf.get(request);
     if (!edge) return;
-    edge.error = String((error as { message?: unknown } | undefined)?.message ?? error);
-    edge.tEnd = now();
+    fail(edge, error);
     settle(request, edge);
   });
 
   on<HttpClientMessage>("http.client.request.start", ({ request }) =>
-    start(request, { kind: "http", method: request.method, url: `${request.protocol}//${request.host}${request.path}`, t0: now() }),
+    start(request, { kind: "http", method: request.method, url: urlOf(request), t0: now() }),
   );
   on<HttpClientMessage>("http.client.response.finish", ({ request, response }) => {
     const edge = edgeOf.get(request);
     if (!edge) return;
+    edge.url = urlOf(request, request.socket?.remotePort);
     edge.status = response?.statusCode;
     edge.tEnd = now();
+    // Published when the headers are in. A body that is then cut off may be an error on the response only.
+    response?.once("close", () => {
+      if (response.errored && !edge.error) fail(edge, response.errored);
+    });
+  });
+  on<HttpClientMessage>("http.client.request.error", ({ request, error }) => {
+    const edge = edgeOf.get(request);
+    if (!edge) return;
+    const { port, errors } = (error ?? {}) as NetError;
+    edge.url = urlOf(request, port ?? errors?.[0]?.port ?? request.socket?.remotePort);
+    fail(edge, error);
   });
 
   const inboundOf = new WeakMap<object, InboundHandle>();
