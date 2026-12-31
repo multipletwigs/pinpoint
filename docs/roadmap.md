@@ -1,10 +1,9 @@
 # Roadmap
 
-What is planned after the Node.js version ships. Nothing here is started unless it says so.
+What is planned for Pinpoint. Nothing here is started unless it says so.
 
-## Ship the Node.js version first
+## Recording and reading
 
-- Automated tests: fixture apps recorded and compared against expected traces.
 - Stray one-call traces (a callback that ran one quick function) counted, not listed.
 - `pinpoint clear --except <traces>`: keep the traces already cited.
 - `--json` on `pinpoint show` and `pinpoint call`, for analysis the CLI does not do.
@@ -25,14 +24,13 @@ What is planned after the Node.js version ships. Nothing here is started unless 
 
 ## A written trace file format
 
-The format is whatever `runtime.ts` emits. Before a second recorder exists it needs a spec, since every later change then costs once per recorder. The CLI is already independent of the language that wrote the file.
+The format is whatever `packages/pinpoint/src/runtime.ts` emits, and the Go recorder writes the same by hand. It needs a spec, and tests that hold both recorders to it, since every change now costs once per recorder. The CLI is already independent of the language that wrote the file.
 
 ## Other languages
 
-In the order they look worth doing. The difficulty notes are estimates, not findings.
+Node.js and Go are recorded today. The rest, in the order they look worth doing. The difficulty notes are estimates, not findings.
 
 - **Python.** Looks easiest: the interpreter reports calls and returns (`sys.monitoring`, 3.12 and later) and `contextvars` follows async calls, so no code is rewritten.
-- **Go.** No runtime hook, so source is rewritten at build time (`go build -toolexec`). Linking calls across goroutines is the open problem: there is no goroutine-local storage.
 - **Rust: investigate recording through a debugger.** Debug info describes every type, so arguments can be read without `Debug` and without changing the build. To find out:
   - the cost of a breakpoint per call and return, and how far selecting functions or modules gets;
   - how to turn the polls of an `async fn` back into one call with a duration;
