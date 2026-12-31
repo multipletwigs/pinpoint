@@ -31,16 +31,18 @@ interface Limits {
   seen?: Set<object>;
   /** The trace being written. An object first shown in an earlier trace is shown closed. */
   trace?: number;
+  firstShown?: FirstShown;
   /** How many class instances the value being described is inside. */
   within?: number;
 }
 
 /**
- * The trace each object was first shown in. An object met again in a later trace existed before
- * that trace began: a connection pool, a config, a client. Its contents are the same every time
- * and say nothing about this trace, so it is shown closed and marked.
+ * The trace each object was first shown in, kept by the runtime that numbers the traces. An object
+ * met again in a later trace existed before that trace began: a connection pool, a config, a client.
+ * Its contents are the same every time and say nothing about this trace, so it is shown closed and
+ * marked.
  */
-const firstShown = new WeakMap<object, number>();
+export type FirstShown = WeakMap<object, number>;
 export const LONG_LIVED = " [long-lived]";
 const SHORT: Omit<Limits, "left" | "seen"> = { string: 80, items: 4, keys: 6, inside: false };
 const FULL: Omit<Limits, "left" | "seen"> = { string: 4000, items: 100, keys: 100, inside: true };
@@ -128,8 +130,8 @@ export function preview(v: unknown, depth = 2): string {
  * contents included. Stored beside the short preview so a trace can be dug into without
  * running the request again.
  */
-export function previewFull(v: unknown, trace?: number): string {
-  return render(v, FULL_DEPTH, { ...FULL, left: FULL_CHARS, seen: new Set(), trace });
+export function previewFull(v: unknown, trace?: number, firstShown?: FirstShown): string {
+  return render(v, FULL_DEPTH, { ...FULL, left: FULL_CHARS, seen: new Set(), trace, firstShown });
 }
 
 function render(v: unknown, depth: number, limits: Limits): string {
@@ -162,9 +164,9 @@ function describe(v: unknown, depth: number, limits: Limits): string {
     if (types.isNativeError(o)) return `${str(dataProp(o, "name"), "Error")}: ${str(dataProp(o, "message"), "")}`;
     if (types.isPromise(o)) return "Promise";
   }
-  if (limits.trace !== undefined && depth > 0) {
-    const first = firstShown.get(o);
-    if (first === undefined) firstShown.set(o, limits.trace);
+  if (limits.trace !== undefined && limits.firstShown && depth > 0) {
+    const first = limits.firstShown.get(o);
+    if (first === undefined) limits.firstShown.set(o, limits.trace);
     else if (first !== limits.trace) return `${describe(o, 1, { ...SHORT, left: Infinity })}${LONG_LIVED}`;
   }
   if (limits.seen && depth > 0) {
