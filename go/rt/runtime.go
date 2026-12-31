@@ -631,7 +631,6 @@ func (r *Runtime) closeStartupLocked() {
 	}
 	s := &r.slots[r.startupRoot&r.mask]
 	if s.id == r.startupRoot {
-		s.t1 = r.nowMs()
 		s.flags |= flagDone | flagRootClosed
 	}
 	if rs.pending <= 0 {
@@ -879,6 +878,11 @@ func (r *Runtime) buildLocked(root uint64) *TraceRecord {
 	end := r.nowMs()
 	if rs.pending == 0 && rs.hasQuietAt {
 		end = rs.quietAt
+	}
+	if root == r.startupRoot {
+		// The startup root is not a call: it lasts as long as what is under it, without the
+		// quiet wait that closed it.
+		rootSlot.t1 = end
 	}
 
 	nodes := map[uint64]*TraceNode{}

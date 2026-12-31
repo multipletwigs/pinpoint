@@ -198,6 +198,45 @@ func TestContextWorkerLinking(t *testing.T) {
 	}
 }
 
+func TestStartupLastsUntilItsLastCallEnded(t *testing.T) {
+	t.Setenv("PINPOINT_GO_NO_AUTO", "1")
+	for _, running := range []bool{false, true} {
+		dir := t.TempDir()
+		var lines []string
+		r := NewRuntime(Config{
+			Enabled: true, App: "svc", Root: dir, Out: filepath.Join(dir, "t.jsonl"),
+			QuietMs: 1000, CapBits: 10, Detail: "full", MinMs: 5, Snapshot: "call",
+		}, func(line string) { lines = append(lines, line) })
+		load := r.RegisterSite("app.go", 10, "load")
+		glsSetInbound(0)
+		glsSetCall(0)
+
+		c := r.Enter(load)
+		time.Sleep(40 * time.Millisecond)
+		if !running {
+			r.Exit(c)
+			time.Sleep(40 * time.Millisecond)
+		}
+		r.FlushAll()
+		glsSetCall(0)
+
+		if len(lines) != 1 {
+			t.Fatalf("running=%v: expected 1 trace, got %d", running, len(lines))
+		}
+		var rec TraceRecord
+		if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+			t.Fatal(err)
+		}
+		call := rec.Tree.Children[0]
+		if call.Open != running || call.Dur < 35 {
+			t.Fatalf("running=%v: unexpected call: %s", running, lines[0])
+		}
+		if diff := rec.Tree.Dur - (call.T + call.Dur); diff < -1 || diff > 1 {
+			t.Fatalf("running=%v: startup lasted %vms, and the call under it ended at %vms", running, rec.Tree.Dur, call.T+call.Dur)
+		}
+	}
+}
+
 func TestBodyCaptureCutsOnCharacterBoundary(t *testing.T) {
 	gz := func(s string) []byte {
 		var b bytes.Buffer

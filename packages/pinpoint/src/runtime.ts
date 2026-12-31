@@ -240,6 +240,8 @@ export function createRuntime(
   let startupRoot = 0;
   /** When the newest call directly under the startup root began. */
   let startupLast = 0;
+  /** When something in the startup trace last ended. */
+  let startupEnd = 0;
   let startupTimer: NodeJS.Timeout | undefined;
 
   function openStartup(): number {
@@ -318,9 +320,10 @@ export function createRuntime(
     clearTimeout(startupTimer);
     if (!startupRoot) return;
     flagsOf[startupRoot & mask]! |= ROOT_CLOSED;
+    // Closing the root is not something that ended: it only follows the quiet wait. See `build`.
+    const ended = startupEnd;
     done(startupRoot);
-    // The root ends when its last top-level call began, not after the quiet wait that detected it.
-    t1Of[startupRoot & mask] = startupLast;
+    startupEnd = ended;
   }
 
   const guarded = <T>(f: () => T): T => {
@@ -764,7 +767,9 @@ export function createRuntime(
    * wait. Returns the time if that left nothing running, else 0.
    */
   function settle(root: number): number {
-    if (isFlushed(root) || --pendingOf[root & mask]! > 0) return 0;
+    if (isFlushed(root)) return 0;
+    if (root === startupRoot) startupEnd = now();
+    if (--pendingOf[root & mask]! > 0) return 0;
     const info = rootInfo.get(root);
     if (!info) return 0;
     // One timer per quiet spell, which checks how long it has really been quiet when it fires:
@@ -1120,7 +1125,10 @@ export function createRuntime(
     const runs: unknown[] = [];
     const base = t0Of[root & mask]!;
     // With nothing running, calls still open (suspended generators) end when the trace went quiet, not after the wait that followed.
-    const end = pendingOf[root & mask] === 0 && info.quietAt !== undefined ? info.quietAt : now();
+    const quietAt = root === startupRoot ? startupEnd : info.quietAt;
+    const end = pendingOf[root & mask] === 0 && quietAt !== undefined ? quietAt : now();
+    // The startup root is not a call: it lasts as long as what is under it.
+    if (root === startupRoot) t1Of[root & mask] = end;
     const rule = ruleFor(info.inbound, (fn) => callsNamed(root, fn));
     if (rule === "paused") return null;
     let keepMs = defaultKeepMs;
