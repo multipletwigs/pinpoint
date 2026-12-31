@@ -35,6 +35,40 @@ test("different callbacks of unedited code are still a difference", () => {
   assert.doesNotMatch(out, /on another line/);
 });
 
+const only = (out, line) => {
+  assert.match(out, /1 difference, /);
+  assert.match(out, new RegExp(`- A#\\d+ map→ a\\.mjs:${line}\\(`));
+};
+
+test("when one of several callbacks that share a name is deleted, the others are told apart by what they call", () => {
+  // Line 2 was deleted and a line added at the top, so the second callback is where the first was expected.
+  // What they call moved too, and the last one is only counted.
+  const third = call("map→", 4);
+  third.hidden = [{ fn: { file: "a.mjs", line: 8, name: "third" }, calls: 1, ms: 0, first: { args: "[]", ret: "1" } }];
+  const a = trace(call("each", 1, [call("map→", 2, [call("first", 6)]), call("map→", 3, [call("second", 7)]), third]));
+  const b = trace(call("each", 2, [call("map→", 3, [call("second", 9)]), call("map→", 4, [call("third", 10)])]));
+  only(diff(a, b), 2);
+  assert.match(diff(b, a), /1 difference, [\s\S]*\+ B#\d+ map→ a\.mjs:2\(/);
+});
+
+test("a callback that calls nothing, or whose own calls were edited, is still told apart", () => {
+  const a = (...second) => trace(call("each", 1, [call("map→", 2, [call("first", 6)]), call("map→", 3, second)]));
+  only(diff(a(), trace(call("each", 2, [call("map→", 3)]))), 2);
+  const out = diff(a(call("second", 7)), trace(call("each", 2, [call("map→", 3, [call("second", 7), call("added", 9)])])));
+  assert.match(out, /2 differences/);
+  assert.match(out, /- A#\d+ map→ a\.mjs:2\(/);
+  assert.match(out, /\+ B#\d+ added/);
+});
+
+test("callbacks that call the same functions, or that are as many as before, are told apart by line", () => {
+  const each = (line, ...callbacks) => trace(call("each", line, callbacks.map(([at, name]) => call("map→", at, [call(name, 9)]))));
+  only(diff(each(1, [2, "log"], [3, "log"]), each(2, [3, "log"])), 3);
+  // Callbacks that swapped places are a difference, not the same calls.
+  assert.match(diff(each(1, [2, "first"], [3, "second"]), each(2, [3, "second"], [4, "first"])), /4 differences/);
+  // The same code, whose first callback called something else this time.
+  assert.match(diff(each(1, [2, "first"], [3, "second"]), each(1, [2, "second"])), /3 differences/);
+});
+
 test("a moved function that is only counted on one side is not reported as missing", () => {
   const counted = call("outer", 3);
   counted.hidden = [{ fn: { file: "a.mjs", line: 2, name: "inner" }, calls: 1, ms: 0, first: { args: "[]", ret: "1" } }];
