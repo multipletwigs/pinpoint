@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { agentRulesFile, writeAgentRules } from "./agents.ts";
+import { clearTraces } from "./clear.ts";
 import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
 import { goShimDir, usesGo } from "./go.ts";
-import { clearHumanStore, deleteHumanView, getHumanView, pruneHumanStore, readHumanMtime, readHumanStore, setHumanView } from "./human.ts";
+import { deleteHumanView, getHumanView, pruneHumanStore, readHumanMtime, readHumanStore, setHumanView } from "./human.ts";
 import { createProject, findProject, type Project } from "./project.ts";
 import { viewTraces } from "./serve.ts";
 import { USAGE, usageOf } from "./usage.ts";
@@ -126,24 +127,33 @@ function clear(argv: string[]): void {
     const keepKeys = new Set<string>();
     for (let i = traces.count - kept; i < traces.count; i++) keepKeys.add(traceKey(traces.header(i)));
     // The newest traces are copied to a file beside this one, which is then renamed over it, so
-    // a reader never sees half a file. A trace the recorder appends meanwhile is lost.
+    // a reader never sees half a file. Traces appended during the copy are copied too. One that
+    // is written between the last read and the rename is lost: the recorder does not wait for this.
     const temp = `${file}.${process.pid}.tmp`;
     const from = openSync(file, "r");
     const to = openSync(temp, "w");
     const chunk = Buffer.allocUnsafe(4 * 1024 * 1024);
-    for (let at = traces.offset(traces.count - kept); at < traces.bytes; ) {
-      const got = readSync(from, chunk, 0, Math.min(chunk.length, traces.bytes - at), at);
+    const start = traces.offset(traces.count - kept);
+    let whole = 0;
+    let until: number | undefined;
+    for (let at = start; ; ) {
+      // An app that writes faster than this copies is followed for a second at most.
+      if (at >= traces.bytes && Date.now() > (until ??= Date.now() + 1000)) break;
+      const got = readSync(from, chunk, 0, chunk.length, at);
       if (got <= 0) break;
       writeSync(to, chunk, 0, got);
+      const newline = chunk.subarray(0, got).lastIndexOf(10);
+      if (newline !== -1) whole = at + newline + 1 - start;
       at += got;
     }
+    // Half a line at the end would run into the next trace appended.
+    ftruncateSync(to, whole);
     closeSync(from);
     closeSync(to);
     renameSync(temp, file);
     pruneHumanStore(file, keepKeys);
   } else {
-    rmSync(file, { force: true });
-    clearHumanStore(file);
+    clearTraces(file);
   }
   const after = kept ? statSync(file).size : 0;
   console.log(`Removed ${traces.count - kept} of ${traces.count} traces from ${file} (${size(traces.bytes)} → ${size(after)}).`);

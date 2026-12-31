@@ -1,6 +1,6 @@
 # pinpoint-go
 
-Zero-code-change compile-time execution tracer for Go, producing the exact same `.jsonl` trace format and `.meta.json` read by the Pinpoint CLI (`pinpoint list`, `show`, `call`, `find`, `top`, `diff`, `detail`, `pause`) and browser viewer (`pinpoint view`).
+Zero-code-change compile-time execution tracer for Go, producing the exact same `.jsonl` trace format read by the Pinpoint CLI (`pinpoint list`, `show`, `call`, `find`, `top`, `diff`, `detail`, `pause`) and browser viewer (`pinpoint view`).
 
 ## Install
 

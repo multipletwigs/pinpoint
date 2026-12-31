@@ -1,10 +1,11 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createReadStream, existsSync, rmSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { clearTraces } from "./clear.ts";
 import { readControl, setPaused } from "./control.ts";
-import { clearHumanStore, getHumanView, readHumanMtime, readHumanStore } from "./human.ts";
+import { getHumanView, readHumanMtime, readHumanStore } from "./human.ts";
 import { findProject } from "./project.ts";
 import { openTraces, type OpenTraceFile } from "./view/file.ts";
 import { traceKey } from "./view/human.ts";
@@ -263,8 +264,7 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
       if (parts[2] === "clear") {
         // What "pinpoint clear" does: the file goes, and the recorder starts a new one at its next trace.
         try {
-          rmSync(worktree.file, { force: true });
-          clearHumanStore(worktree.file);
+          clearTraces(worktree.file);
         } catch (error) {
           return json(res, 500, { error: `cannot clear ${worktree.file}: ${(error as Error).message}` });
         }

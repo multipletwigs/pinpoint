@@ -3,6 +3,7 @@ package rt
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,12 +27,14 @@ type ruleSource struct {
 	mu      sync.Mutex
 	out     string
 	app     string
-	seen    int64
+	known   bool        // control is what the file in seen holds
+	seen    os.FileInfo // nil when there was no file
+	stuck   bool        // the file could not be written: rules are counted down in memory until it changes
 	control controlFile
 }
 
 func newRuleSource(out, app string) *ruleSource {
-	return &ruleSource{out: out, app: app, seen: -1}
+	return &ruleSource{out: out, app: app}
 }
 
 func (rs *ruleSource) path() string {
@@ -50,24 +53,48 @@ func readControlFile(path string) controlFile {
 	return c
 }
 
-func writeControlFile(path string, c controlFile) {
+func writeControlFile(path string, c controlFile) error {
 	if len(c.Rules) == 0 && len(c.Paused) == 0 {
-		_ = os.Remove(path)
-		return
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
 	if c.Rules == nil {
 		c.Rules = []DetailRule{}
 	}
 	data, err := json.MarshalIndent(c, "", " ")
 	if err != nil {
-		return
+		return err
 	}
 	data = append(data, '\n')
 	tmp := path + "." + strconv.Itoa(os.Getpid()) + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return
+		return err
 	}
-	_ = os.Rename(tmp, path)
+	return os.Rename(tmp, path)
+}
+
+// sameControl compares more than the time: every write makes a new file, and two can have the same time.
+func sameControl(a, b os.FileInfo) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.ModTime().Equal(b.ModTime()) && a.Size() == b.Size() && os.SameFile(a, b)
+}
+
+func (rs *ruleSource) paused() bool {
+	return rs.app != "" && slices.Contains(rs.control.Paused, rs.app)
+}
+
+// match returns the index of the first rule that applies, or -1.
+func (rs *ruleSource) match(inbound *Inbound, callsFn func(string) bool) int {
+	return slices.IndexFunc(rs.control.Rules, func(r DetailRule) bool {
+		return r.Remaining > 0 &&
+			(r.App == "" || r.App == rs.app) &&
+			(r.URL == "" || (inbound != nil && strings.Contains(inbound.URL, r.URL))) &&
+			(r.Fn == "" || callsFn(r.Fn))
+	})
 }
 
 // Check returns (rule, paused). Matches packages/pinpoint/src/control.ts semantics.
@@ -76,60 +103,47 @@ func (rs *ruleSource) check(inbound *Inbound, callsFn func(string) bool) (*Detai
 	defer rs.mu.Unlock()
 
 	p := rs.path()
-	var mtime int64
-	if st, err := os.Stat(p); err == nil {
-		mtime = st.ModTime().UnixNano()
+	now, err := os.Stat(p)
+	if err != nil {
+		now = nil
 	}
-	if mtime != rs.seen {
-		rs.seen = mtime
-		if mtime != 0 {
+	if !rs.known || !sameControl(now, rs.seen) {
+		rs.known, rs.seen = true, now
+		rs.stuck = false
+		if now != nil {
 			rs.control = readControlFile(p)
 		} else {
 			rs.control = controlFile{}
 		}
 	}
-	if rs.app != "" {
-		for _, pausedApp := range rs.control.Paused {
-			if pausedApp == rs.app {
-				return nil, true
-			}
-		}
+	if rs.paused() {
+		return nil, true
 	}
-	idx := -1
-	for i := range rs.control.Rules {
-		r := &rs.control.Rules[i]
-		if r.Remaining <= 0 {
-			continue
-		}
-		if r.App != "" && r.App != rs.app {
-			continue
-		}
-		if r.URL != "" && (inbound == nil || !strings.Contains(inbound.URL, r.URL)) {
-			continue
-		}
-		if r.Fn != "" && !callsFn(r.Fn) {
-			continue
-		}
-		idx = i
-		break
-	}
+	idx := rs.match(inbound, callsFn)
 	if idx < 0 {
 		return nil, false
 	}
-	matched := rs.control.Rules[idx]
-	rs.control.Rules[idx].Remaining--
-	var kept []DetailRule
-	for _, r := range rs.control.Rules {
-		if r.Remaining > 0 {
-			kept = append(kept, r)
+	if !rs.stuck {
+		// Read again before writing: since the last read an app may have been paused, a rule
+		// added, or this one used up by another process. Without a lock two processes can still
+		// use the same rule in the moment before the write; that costs one more detailed trace.
+		rs.control = readControlFile(p)
+		// The next trace reads the file again: what is written here may be replaced at once.
+		rs.known = false
+		if rs.paused() {
+			return nil, true
+		}
+		if idx = rs.match(inbound, callsFn); idx < 0 {
+			return nil, false
 		}
 	}
-	latest := readControlFile(p)
-	writeControlFile(p, controlFile{Rules: kept, Paused: latest.Paused})
-	if st, err := os.Stat(p); err == nil {
-		rs.seen = st.ModTime().UnixNano()
-	} else {
-		rs.seen = 0
+	matched := rs.control.Rules[idx]
+	rs.control.Rules[idx].Remaining--
+	rs.control.Rules = slices.DeleteFunc(rs.control.Rules, func(r DetailRule) bool { return r.Remaining <= 0 })
+	if writeControlFile(p, rs.control) != nil {
+		// A rule that cannot be counted down in the file still applies to this trace.
+		rs.stuck = true
+		rs.known, rs.seen = true, now
 	}
 	return &matched, false
 }
