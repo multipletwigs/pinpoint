@@ -31,6 +31,7 @@ function sitesOf(root: TraceNode): Map<string, Map<string, Map<number, Site>>> {
   for (let n = waiting.pop(); n; n = waiting.pop()) {
     add(n.fn);
     for (const h of n.hidden ?? []) add(h.fn);
+    for (const h of n.hiddenInside ?? []) add(h.fn);
     for (const c of n.children) waiting.push(c);
   }
   return files;
