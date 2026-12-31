@@ -52,7 +52,7 @@ An agent that does not know the project is recorded reads the code and guesses. 
 ## Where it runs
 
 - **Node.js 22.15 or newer** (TypeScript or JavaScript): Express, Hono, Fastify, Koa, Next.js (`next dev`), Effect, `node:http` and plain scripts, with no setup.
-- **Go 1.24 or newer**: `net/http`, Chi, Gin, Echo, goroutines, `go run`, `go test -race` and `air`, with zero edits to source files or `go.mod`.
+- **Go 1.24 or newer**: `net/http`, Chi, Gin, Echo, goroutines, `go run`, `go test -race` and `air`, with zero edits to source files or `go.mod`. The Go recorder is a separate download, installed once on the first run that uses Go; a Node.js project never fetches it.
 
 ## Your traces stay local
 

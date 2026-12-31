@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 
@@ -13,7 +14,15 @@ import (
 	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/toolexec"
 )
 
-const version = "0.1.0"
+// version is the release this was installed from (`go install ...@v0.2.0`), or "devel" for a local
+// build. The Node.js CLI compares it with the release it needs.
+func version() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || !strings.HasPrefix(info.Main.Version, "v") {
+		return "devel"
+	}
+	return strings.TrimPrefix(info.Main.Version, "v")
+}
 
 const usage = `pinpoint-go: zero-code-change compile-time execution tracer for Go
 
@@ -58,7 +67,7 @@ func main() {
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 	case "version", "-v", "--version":
-		fmt.Printf("pinpoint-go %s\n", version)
+		fmt.Printf("pinpoint-go %s\n", version())
 	case "toolexec":
 		toolexec.Main(os.Args[2:])
 	case "shim-dir":

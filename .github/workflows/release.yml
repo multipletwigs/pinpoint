@@ -36,5 +36,10 @@ jobs:
             exit 1
           fi
       - run: pnpm install --frozen-lockfile
+      - name: Check that the Go recorder it uses is released
+        working-directory: packages/pinpoint
+        run: |
+          version="$(node -p "/GO_RECORDER = \"(.+)\"/.exec(fs.readFileSync('src/go.ts', 'utf8'))[1]")"
+          go install "github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@v$version"
       - run: npm publish
         working-directory: packages/pinpoint

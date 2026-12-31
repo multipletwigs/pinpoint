@@ -28,7 +28,7 @@ npx usepinpoint view
 
 ### Through `usepinpoint` (Node.js + Go monorepos)
 
-`usepinpoint` automatically uses an installed `pinpoint-go` binary or builds it once on demand from its bundled Go sources when Go is installed:
+`usepinpoint` installs the `pinpoint-go` release it was tested with on the first run that uses Go, and keeps it in your user cache directory. A `pinpoint-go` on your `PATH` is used instead if it is that same release:
 
 ```sh
 npx usepinpoint run go run .
@@ -54,3 +54,16 @@ cd packages/pinpoint-go
 make build
 make test
 ```
+
+In this repository `pinpoint run` builds and uses the recorder from this directory.
+
+## Release
+
+The Go recorder has its own version. Pushing a tag is the whole release:
+
+```sh
+git tag packages/pinpoint-go/v0.2.0
+git push origin packages/pinpoint-go/v0.2.0
+```
+
+Then set `GO_RECORDER` in `packages/pinpoint/src/go.ts` to that version, so the next `usepinpoint` release uses it. A published version cannot be changed. From v2 the module path has to end in `/v2`.

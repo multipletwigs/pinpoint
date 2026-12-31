@@ -62,6 +62,7 @@ const SECTIONS: Record<string, string> = {
     (go run, go test, go build, air, node, tsx, next dev, pnpm dev), and writes traces to the
     trace file. Nothing in the app or go.mod changes. "pinpoint run -- <command>" is for a
     command that starts with a dash.
+    Go needs Go 1.24 or newer. Its recorder is installed once, on the first run that uses Go.
     Examples: pinpoint run pnpm dev  |  pinpoint run go run .  |  pinpoint run go test ./...`,
   list: `pinpoint list [--last <n>] [--since <time>] [--app <name>]
     Each line: the trace's number, the local time it started, the app, what it is, and its
@@ -244,6 +245,9 @@ const SETUP = `Settings (pinpoint.json)
     "out": "traces.jsonl"     trace file (every reading command also accepts --file <file>)
     "apps"                    registered apps, above
     "agentRules": true        keep a short Pinpoint block in an existing AGENTS.md or CLAUDE.md
+    "go"                      record Go. Without it, Go is recorded when the command is go or air,
+                              or when "root" or an app's first directory is in a Go module. Set
+                              true if a command such as "pnpm dev" starts Go code elsewhere.
   How much each trace holds is not a setting: "pinpoint detail" changes it on the running app.
 
   Wiring into your project:

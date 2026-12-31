@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
-import os from "node:os";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { agentRulesFile, writeAgentRules } from "./agents.ts";
 import { describeRule, readControl, readRules, setPaused, writeControl, writeRules, type DetailRule } from "./control.ts";
+import { goShimDir, usesGo } from "./go.ts";
 import { clearHumanStore, deleteHumanView, getHumanView, pruneHumanStore, readHumanMtime, readHumanStore, setHumanView } from "./human.ts";
 import { createProject, findProject, type Project } from "./project.ts";
 import { viewTraces } from "./serve.ts";
@@ -33,74 +31,6 @@ const project = (): Project | undefined => {
 };
 
 const defaultFile = (): string => project()?.out ?? "traces.jsonl";
-
-function hashGoSource(dir: string): string {
-  const h = createHash("sha256");
-  const walk = (cur: string): void => {
-    for (const entry of readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.name === "bin" || entry.name.startsWith(".")) continue;
-      const full = path.join(cur, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.name === "go.mod" || (entry.name.endsWith(".go") && !entry.name.endsWith("_test.go"))) {
-        h.update(path.relative(dir, full));
-        h.update(readFileSync(full));
-      }
-    }
-  };
-  walk(dir);
-  return h.digest("hex").slice(0, 16);
-}
-
-/**
- * Ensures the self-contained `pinpoint-go` binary is available and returns its cached `go` shim
- * directory, or undefined if Go is not installed on this machine.
- */
-function resolveGoShimDir(env: NodeJS.ProcessEnv): string | undefined {
-  const ext = process.platform === "win32" ? ".exe" : "";
-  const runShimDir = (bin: string): string | undefined => {
-    try {
-      const out = execFileSync(bin, ["shim-dir"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      return out && existsSync(path.join(out, `go${ext}`)) ? out : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
-  // 1. Prefer an explicit binary, local monorepo build, or globally `go install`ed `pinpoint-go`.
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const monorepoGoDir = path.resolve(here, "../../pinpoint-go");
-  const bundledGoDir = path.resolve(here, "./go-src");
-  const monorepoBin = path.join(monorepoGoDir, "bin", `pinpoint-go${ext}`);
-  if (existsSync(monorepoBin)) {
-    const dir = runShimDir(monorepoBin);
-    if (dir) return dir;
-  }
-  const pathBin = runShimDir(`pinpoint-go${ext}`);
-  if (pathBin) return pathBin;
-
-  // 2. Otherwise auto-build once from bundled Go source (only if `go` is installed on the machine).
-  const srcDir = existsSync(path.join(bundledGoDir, "go.mod")) ? bundledGoDir : existsSync(path.join(monorepoGoDir, "go.mod")) ? monorepoGoDir : undefined;
-  if (!srcDir) return undefined;
-
-  try {
-    execFileSync(`go${ext}`, ["version"], { env, stdio: "ignore" });
-  } catch {
-    return undefined;
-  }
-
-  const hash = hashGoSource(srcDir);
-  const cacheRoot = path.join(os.tmpdir(), "pinpoint-go-cli", `bin-${hash}`);
-  const cachedBin = path.join(cacheRoot, `pinpoint-go${ext}`);
-  if (!existsSync(cachedBin)) {
-    mkdirSync(cacheRoot, { recursive: true });
-    try {
-      execFileSync(`go${ext}`, ["build", "-o", cachedBin, "./cmd/pinpoint-go"], { cwd: srcDir, env, stdio: ["ignore", "ignore", "pipe"] });
-    } catch {
-      return undefined;
-    }
-  }
-  return runShimDir(cachedBin);
-}
 
 /** Keeps the Pinpoint block in the project's AGENTS.md or CLAUDE.md current, if it has one. Never stops a run. */
 function keepAgentRules(): void {
@@ -143,8 +73,13 @@ function record(command: string, args: string[]): void {
     ...process.env,
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import ${register}`.trim(),
   };
-  const goShimDir = resolveGoShimDir(env);
-  if (goShimDir) env.PATH = `${goShimDir}${path.delimiter}${env.PATH ?? ""}`;
+  if (usesGo(command, project())) {
+    try {
+      env.PATH = `${goShimDir()}${path.delimiter}${env.PATH ?? ""}`;
+    } catch (error) {
+      console.error(`pinpoint: Go code will not be recorded: ${(error as Error).message}`);
+    }
+  }
   const child = spawn(command, args, { stdio: "inherit", env });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
   child.on("error", (error) => {

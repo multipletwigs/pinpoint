@@ -252,6 +252,7 @@ Every setting lives in `pinpoint.json`, in the nearest directory at or above whe
 | `out` | `traces.jsonl` | File to append traces to. |
 | `apps` | none | Registered apps, by name; see [Several apps](#several-apps). |
 | `agentRules` | `true` | `pinpoint run` keeps a short Pinpoint block in an existing `AGENTS.md` or `CLAUDE.md`. `false` leaves them alone. |
+| `go` | detected | Whether `pinpoint run` records Go. Without it, Go is recorded when the command is `go` or `air`, or when `root` or an app's first directory is in a Go module. Set `true` if a command such as `pnpm dev` starts Go code elsewhere. |
 
 How much a trace holds is not a setting. `pinpoint detail` changes it on the running app, for the next traces only; see [More detail on the next trace](#more-detail-on-the-next-trace).
 
