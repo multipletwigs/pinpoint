@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"usepinpoint.dev/go/v2/internal/astwrap"
@@ -329,73 +330,74 @@ func appDirsFromRaw(projDir string, raw any) []string {
 	return out
 }
 
-func rootsFromPinpointJSON(cwd string) []string {
-	dir, err := filepath.Abs(cwd)
-	if err != nil {
-		return nil
-	}
-	for {
-		p := filepath.Join(dir, "pinpoint.json")
-		data, err := os.ReadFile(p)
-		if err == nil {
-			var proj pinpointProject
-			if json.Unmarshal(data, &proj) != nil {
-				return nil
+// Roots returns the directories whose code is instrumented for a build started in cwd, sorted, and
+// the directory they are set from: the one with pinpoint.json, or cwd if there is none.
+//
+// With apps it is the directories of all of them, whatever cwd is. Packages the apps share are built
+// once and cached, so rt chooses the app when the program starts.
+func Roots(cwd string) (base string, roots []string) {
+	for dir := cwd; ; dir = filepath.Dir(dir) {
+		data, err := os.ReadFile(filepath.Join(dir, "pinpoint.json"))
+		if err != nil {
+			if dir == filepath.Dir(dir) {
+				return cwd, []string{cwd}
 			}
-			if len(proj.Apps) > 0 {
-				var bestDirs []string
-				bestLen := -1
-				for _, raw := range proj.Apps {
-					dirs := appDirsFromRaw(dir, raw)
-					if len(dirs) == 0 {
-						continue
-					}
-					home := dirs[0]
-					if (cwd == home || strings.HasPrefix(cwd, home+string(filepath.Separator))) && len(home) > bestLen {
-						bestDirs = dirs
-						bestLen = len(home)
-					}
-				}
-				if len(bestDirs) > 0 {
-					return bestDirs
-				}
-				var all []string
-				for _, raw := range proj.Apps {
-					all = append(all, appDirsFromRaw(dir, raw)...)
-				}
-				return all
-			}
-			if proj.Root != "" {
-				r := proj.Root
-				if !filepath.IsAbs(r) {
-					r = filepath.Join(dir, r)
-				}
-				if abs, err := filepath.Abs(r); err == nil {
-					return []string{abs}
-				}
-			}
-			return nil
+			continue
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return nil
+		var proj pinpointProject
+		if json.Unmarshal(data, &proj) != nil {
+			return cwd, []string{cwd}
 		}
-		dir = parent
+		for _, raw := range proj.Apps {
+			roots = append(roots, appDirsFromRaw(dir, raw)...)
+		}
+		if len(roots) == 0 && proj.Root != "" {
+			roots = appDirsFromRaw(dir, proj.Root)
+		}
+		if len(roots) == 0 {
+			roots = []string{cwd}
+		}
+		slices.Sort(roots)
+		return dir, slices.Compact(roots)
 	}
 }
 
-func targetRoots() []string {
-	var roots []string
-	{
-		if cwd, err := os.Getwd(); err == nil {
-			if projRoots := rootsFromPinpointJSON(cwd); len(projRoots) > 0 {
-				roots = projRoots
-			} else {
-				roots = append(roots, cwd)
-			}
+// CacheKey names what Roots returns for cwd, for the build cache: Go does not know that the compiled
+// code depends on pinpoint.json. It is "" when everything beside pinpoint.json is instrumented, so
+// most projects share one cache.
+//
+// Go's own key has the directory of each package, so relative paths are enough, except when another
+// pinpoint.json can cover the same packages: when this one is below the top of its module or workspace.
+func CacheKey(cwd string) string {
+	base, roots := Roots(cwd)
+	var parts []string
+	for dir := filepath.Dir(base); ; dir = filepath.Dir(dir) {
+		if exists(filepath.Join(dir, "go.mod")) || exists(filepath.Join(dir, "go.work")) {
+			parts = append(parts, "in "+relative(dir, base))
+		}
+		if dir == filepath.Dir(dir) {
+			break
 		}
 	}
-	return roots
+	if len(roots) != 1 || roots[0] != base {
+		for _, root := range roots {
+			parts = append(parts, relative(base, root))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func relative(base, path string) string {
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return path
+	}
+	return rel
 }
 
 func shouldInstrumentFile(path string, roots []string) bool {
@@ -425,7 +427,11 @@ func shouldInstrumentFile(path string, roots []string) bool {
 }
 
 func patchUserCompile(args []string, manifestPath string) ([]string, func(), error) {
-	roots := targetRoots()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, nil, err
+	}
+	_, roots := Roots(cwd)
 	var candidates []int
 	for i, a := range args {
 		if strings.HasPrefix(a, "-") {

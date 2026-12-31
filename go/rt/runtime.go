@@ -221,6 +221,9 @@ func RegSite(file string, line int, name string) uint32 {
 }
 
 func (r *Runtime) RegisterSite(file string, line int, name string) uint32 {
+	if r.cfg.skips(file) {
+		return skippedSite
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rel := file
@@ -245,6 +248,9 @@ func isParentRel(p string) bool {
 
 // En records entry into an instrumented function and returns its call ID.
 func En(site uint32, args ...any) uint64 {
+	if site == skippedSite {
+		return 0
+	}
 	r := getRuntime()
 	if r == nil {
 		return 0
