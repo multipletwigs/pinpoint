@@ -157,6 +157,8 @@ const SECTIONS: Record<string, string> = {
       - A#12 name(args)   called only in A, with how many calls are under it
       + B#14 name(args)   called only in B
       × name  A ×3 | B ×5 called a different number of times
+      … inside counted calls   made by calls that are only counted, so not which one made it;
+                          "pinpoint detail full" before each run writes them all
       - ⇢ / + ⇢           an outgoing request made in only one
       ⏱ name  A#3 4ms | B#3 31ms            at least twice as slow, and by 5 ms or more
     A#n and B#n are handles in each trace, for "pinpoint call <trace> <n>".
