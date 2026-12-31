@@ -2,6 +2,7 @@ package rt
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -194,5 +195,73 @@ func TestContextWorkerLinking(t *testing.T) {
 	_ = json.Unmarshal([]byte(lines[0]), &rec)
 	if rec.Calls != 2 || len(rec.Tree.Children) != 1 || rec.Tree.Children[0].Fn.Name != "workerProcess" {
 		t.Fatalf("worker call was not linked into request trace: %s", lines[0])
+	}
+}
+
+func TestBodyCaptureCutsOnCharacterBoundary(t *testing.T) {
+	gz := func(s string) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, _ = w.Write([]byte(s))
+		_ = w.Close()
+		return b.Bytes()
+	}
+	// The limit falls inside the last "é" that fits, both when the raw bytes are cut and when decompressed text is.
+	long := "x" + strings.Repeat("é", bodyMaxChars)
+	want := "x" + strings.Repeat("é", bodyMaxChars/2-1) + "…"
+	for _, c := range []struct {
+		name, enc, want string
+		body            []byte
+	}{
+		{"plain", "", want, []byte(long)},
+		{"gzip", "gzip", want, gz(long)},
+		{"whole", "", "é", []byte("é")},
+		{"not UTF-8", "", strings.Repeat("\x80", bodyMaxBytes) + "…", bytes.Repeat([]byte{0x80}, bodyMaxBytes+1)},
+	} {
+		bc := &BodyCapture{}
+		bc.SetEncoding(c.enc)
+		bc.Add(c.body)
+		if got := bc.Text(); got != c.want {
+			t.Errorf("%s: got %d bytes ending in %q, want %d ending in %q", c.name, len(got), got[max(0, len(got)-8):], len(c.want), c.want[max(0, len(c.want)-8):])
+		}
+	}
+}
+
+func TestCutBodiesAndCallsWithoutResults(t *testing.T) {
+	dir := t.TempDir()
+	var lines []string
+	r := NewRuntime(Config{
+		Enabled: true, App: "svc", Root: dir, Out: filepath.Join(dir, "t.jsonl"),
+		QuietMs: 10000, CapBits: 10, Detail: "spine", MinMs: 1000, Snapshot: "call",
+	}, func(line string) { lines = append(lines, line) })
+	r.mu.Lock()
+	r.closeStartupLocked()
+	r.mu.Unlock()
+	glsSetInbound(0)
+	glsSetCall(0)
+
+	root := r.Enter(r.RegisterSite("app.go", 10, "handler"))
+	// "Ħ" ends in the same byte as "…".
+	r.addEdgeToCall(root, &Edge{Kind: "http", ReqBody: "Ħ", ResBody: "¦"})
+	r.addEdgeToCall(root, &Edge{Kind: "http", ReqBody: "a…", ResBody: "b…"})
+	void := r.RegisterSite("app.go", 20, "void")
+	for i := 0; i < 2; i++ {
+		r.Exit(r.Enter(void, i))
+	}
+	r.Exit(root)
+	r.FlushAll()
+
+	if len(lines) != 1 {
+		t.Fatalf("expected 1 trace line, got %d", len(lines))
+	}
+	var rec TraceRecord
+	if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+		t.Fatalf("unmarshal trace: %v", err)
+	}
+	if rec.Cut != 2 {
+		t.Errorf("expected 2 cut bodies, got %d", rec.Cut)
+	}
+	if want := `"first":{"args":"[0]"},"last":{"args":"[1]"}`; !strings.Contains(lines[0], want) {
+		t.Errorf("expected %s in %s", want, lines[0])
 	}
 }

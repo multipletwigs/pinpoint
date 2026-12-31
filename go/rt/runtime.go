@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -1016,25 +1017,17 @@ func (r *Runtime) buildLocked(root uint64) *TraceRecord {
 			bySite = map[uint32]*Hidden{}
 			groups[parentNode] = bySite
 		}
-		newestRet := run.newestOut
-		if newestRet == "" {
-			newestRet = "undefined"
-		}
-		newest := Sample{Args: run.newestArgs, Ret: newestRet}
+		newest := Sample{Args: run.newestArgs, Ret: run.newestOut}
 		if g := bySite[run.site]; g != nil {
 			g.Calls += run.calls
 			g.Ms += run.ms
 			g.Last = &newest
 		} else if int(run.site) < len(r.sites) {
-			oldestRet := run.oldestOut
-			if oldestRet == "" {
-				oldestRet = "undefined"
-			}
 			h := &Hidden{
 				Fn:    r.sites[run.site],
 				Calls: run.calls,
 				Ms:    run.ms,
-				First: Sample{Args: run.oldestArgs, Ret: oldestRet},
+				First: Sample{Args: run.oldestArgs, Ret: run.oldestOut},
 			}
 			if run.calls > 1 {
 				h.Last = &newest
@@ -1068,10 +1061,10 @@ func (r *Runtime) buildLocked(root uint64) *TraceRecord {
 			last = endT
 		}
 		for _, e := range node.Edges {
-			if len(e.ReqBody) > 0 && e.ReqBody[len(e.ReqBody)-1] == '\xa6' { // UTF-8 "…" ends in 0x80 0xa6
+			if strings.HasSuffix(e.ReqBody, "…") {
 				cut++
 			}
-			if len(e.ResBody) > 0 && e.ResBody[len(e.ResBody)-1] == '\xa6' {
+			if strings.HasSuffix(e.ResBody, "…") {
 				cut++
 			}
 		}

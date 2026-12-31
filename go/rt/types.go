@@ -69,7 +69,7 @@ type Inside struct {
 
 type Sample struct {
 	Args string `json:"args"`
-	Ret  string `json:"ret"`
+	Ret  string `json:"ret,omitempty"` // absent when the function returns nothing
 }
 
 type Hidden struct {

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 const (
@@ -103,9 +104,22 @@ func (bc *BodyCapture) Text() string {
 		if len(text) > bodyMaxChars {
 			text = text[:bodyMaxChars]
 		}
-		return text + "…"
+		return trimPartialRune(text) + "…"
 	}
 	return text
+}
+
+// trimPartialRune drops the first bytes of a character whose last bytes were cut off.
+func trimPartialRune(s string) string {
+	for i := len(s) - 1; i >= 0 && i >= len(s)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			if !utf8.FullRuneInString(s[i:]) {
+				return s[:i]
+			}
+			break
+		}
+	}
+	return s
 }
 
 var rpcMethodRe = regexp.MustCompile(`"method"\s*:\s*"([^"]+)"`)
