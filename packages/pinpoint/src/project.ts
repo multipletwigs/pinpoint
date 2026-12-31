@@ -12,11 +12,13 @@ export interface Project {
   out?: string;
   /** False: `pinpoint run` leaves AGENTS.md and CLAUDE.md alone. */
   agentRules?: boolean;
+  /** Whether `pinpoint run` records Go. Without it, usesGo in go.ts decides. */
+  go?: boolean;
   /** Registered apps, by name. */
   apps?: Record<string, App>;
 }
 
-const KEYS = new Set(["$schema", "root", "out", "agentRules", "apps"]);
+const KEYS = new Set(["$schema", "root", "out", "agentRules", "go", "apps"]);
 
 /** What `pinpoint run` writes where there is no pinpoint.json: the defaults, spelled out so they can be changed. */
 export const STARTER = `${JSON.stringify({ root: ".", out: "traces.jsonl", agentRules: true }, null, 2)}\n`;
@@ -83,9 +85,11 @@ export function findProject(from: string = process.cwd()): Project | undefined {
       }
       const settings = parsed as Record<string, unknown>;
       for (const key of Object.keys(settings)) if (!KEYS.has(key)) throw new Error(`${file}: unknown setting "${key}" (the settings are ${[...KEYS].slice(1).join(", ")})`);
-      if (settings.agentRules !== undefined) {
-        if (typeof settings.agentRules !== "boolean") throw new Error(`${file}: "agentRules" must be true or false`);
-        project.agentRules = settings.agentRules;
+      for (const key of ["agentRules", "go"] as const) {
+        const value = settings[key];
+        if (value === undefined) continue;
+        if (typeof value !== "boolean") throw new Error(`${file}: "${key}" must be true or false`);
+        project[key] = value;
       }
       const apps = (parsed as Record<string, unknown>).apps;
       if (apps !== undefined) {
