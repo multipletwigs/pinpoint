@@ -17,18 +17,27 @@ type Config struct {
 	Detail   string // "spine" or "full"
 	MinMs    float64
 	Snapshot string // "call": values are described when the call is made, for concurrency safety
+
+	// The directories of this app and of the other apps in pinpoint.json. Both are empty without apps.
+	dirs, otherDirs []string
 }
 
 // projectFile is pinpoint.json, the only place settings come from. The Node.js CLI checks it.
 // How much a trace holds is not a setting: "pinpoint detail" changes it on the running app.
 type projectFile struct {
-	Root string                 `json:"root"`
-	Out  string                 `json:"out"`
-	Apps map[string]interface{} `json:"apps"`
+	Root string   `json:"root"`
+	Out  string   `json:"out"`
+	Apps *appList `json:"apps"`
 }
 
 func readConfig() Config {
 	cwd, _ := os.Getwd()
+	return configFor(cwd, mainFile(), os.Getenv("npm_lifecycle_event"))
+}
+
+// configFor reads the settings for a program started in cwd by the package script `script`, if any,
+// whose main function is in the file `main`.
+func configFor(cwd, main, script string) Config {
 	projDir, proj := findProject(cwd)
 	if proj == nil {
 		proj = &projectFile{}
@@ -50,9 +59,28 @@ func readConfig() Config {
 		root = abs
 	}
 
+	enabled, name := true, moduleName(cwd)
+	var dirs, otherDirs []string
+	if proj.Apps != nil {
+		var own *app
+		own, enabled = proj.Apps.choose(projDir, cwd, mainDir(cwd, main), script)
+		for i := range *proj.Apps {
+			if a := &(*proj.Apps)[i]; a == own {
+				dirs = a.in(projDir)
+			} else {
+				otherDirs = append(otherDirs, a.in(projDir)...)
+			}
+		}
+		if own != nil {
+			name, root = own.name, commonDir(dirs)
+		} else {
+			otherDirs = nil
+		}
+	}
+
 	return Config{
-		Enabled:  true,
-		App:      detectAppName(cwd, projDir, proj),
+		Enabled:  enabled,
+		App:      name,
 		Root:     root,
 		Out:      out,
 		QuietMs:  30,
@@ -60,6 +88,9 @@ func readConfig() Config {
 		Detail:   "spine",
 		MinMs:    5,
 		Snapshot: "call",
+
+		dirs:      dirs,
+		otherDirs: otherDirs,
 	}
 }
 
@@ -88,52 +119,13 @@ func findProject(from string) (string, *projectFile) {
 
 func resolveFrom(base, p string) string {
 	if filepath.IsAbs(p) {
-		return p
+		return filepath.Clean(p)
 	}
 	return filepath.Join(base, p)
 }
 
-func detectAppName(cwd, projDir string, proj *projectFile) string {
-	// First check registered apps in pinpoint.json matching cwd.
-	if proj != nil && len(proj.Apps) > 0 {
-		best := ""
-		bestLen := -1
-		for name, raw := range proj.Apps {
-			var dirs []string
-			switch v := raw.(type) {
-			case string:
-				dirs = []string{v}
-			case []interface{}:
-				for _, item := range v {
-					if s, ok := item.(string); ok {
-						dirs = append(dirs, s)
-					}
-				}
-			case map[string]interface{}:
-				switch d := v["dirs"].(type) {
-				case string:
-					dirs = []string{d}
-				case []interface{}:
-					for _, item := range d {
-						if s, ok := item.(string); ok {
-							dirs = append(dirs, s)
-						}
-					}
-				}
-			}
-			if len(dirs) > 0 {
-				home := resolveFrom(projDir, dirs[0])
-				if isInside(cwd, home) && len(home) > bestLen {
-					best = name
-					bestLen = len(home)
-				}
-			}
-		}
-		if best != "" {
-			return best
-		}
-	}
-	// Otherwise read module basename from nearest go.mod.
+// moduleName is the last part of the module path in the nearest go.mod, or the program's name.
+func moduleName(cwd string) string {
 	for dir := cwd; ; {
 		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 		if err == nil {
@@ -164,5 +156,6 @@ func isInside(dir, parent string) bool {
 	if dir == parent {
 		return true
 	}
-	return strings.HasPrefix(dir, parent+string(filepath.Separator))
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(dir, strings.TrimSuffix(parent, sep)+sep)
 }

@@ -135,8 +135,11 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
     for (let deeper = from; deeper; deeper = deeper.children.findLast((c) => c.err === n.err)) from = deeper;
     return from;
   };
+  /** Go calls that return nothing have no `ret`, or "undefined" when only counted by pinpoint-go 2.2 and older. */
+  const value = (ret: string | undefined): string | undefined => (ret === "undefined" ? undefined : ret);
+  const returned = (ret: string | undefined): string => (value(ret) === undefined ? "returned" : `returned ${clip(ret!)}`);
   const outcome = (n: TraceNode, tag: (n: TraceNode) => string): string => {
-    if (n.err === undefined) return n.ret === undefined || n.ret === "undefined" ? "returned" : `returned ${clip(n.ret)}`;
+    if (n.err === undefined) return returned(n.ret);
     const from = origin(n);
     return from ? `threw from ${tag(from)}` : `threw ${clip(n.err)}`;
   };
@@ -209,8 +212,8 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
           if (under(n)) uneven++;
           const tag = side === "A" ? tagA(n) : tagB(n);
           const written = `${tag} (${clip(inner(n.args))}) ${outcome(n, side === "A" ? tagA : tagB)}`;
-          const other = `${side === "A" ? "B" : "A"} (${clip(inner(counted.first.args))}) returned ${clip(counted.first.ret)}`;
-          const differs = n.err !== undefined || (options.values && (n.args !== counted.first.args || n.ret !== counted.first.ret));
+          const other = `${side === "A" ? "B" : "A"} (${clip(inner(counted.first.args))}) ${returned(counted.first.ret)}`;
+          const differs = n.err !== undefined || (options.values && (n.args !== counted.first.args || value(n.ret) !== value(counted.first.ret)));
           if (differs) found.push({ at: Math.min(n.t + n.dur, end), rank: ENDS - depth - 1, line: `${n.err !== undefined ? "!" : "~"} ${place(n.fn)}  ${side === "A" ? `${written}  |  ${other}` : `${other}  |  ${written}`}` });
         }
       }

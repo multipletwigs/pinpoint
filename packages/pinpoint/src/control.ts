@@ -33,7 +33,7 @@ export interface Control {
 export function readControl(out: string): Control {
   try {
     const stored = JSON.parse(readFileSync(controlPath(out), "utf8")) as Partial<Control>;
-    return { rules: Array.isArray(stored.rules) ? stored.rules : [], paused: Array.isArray(stored.paused) ? stored.paused.filter((app) => typeof app === "string") : [] };
+    return { rules: Array.isArray(stored.rules) ? stored.rules.filter((rule) => typeof rule === "object" && rule !== null) : [], paused: Array.isArray(stored.paused) ? stored.paused.filter((app) => typeof app === "string") : [] };
   } catch {
     return { rules: [], paused: [] };
   }
@@ -81,26 +81,44 @@ export const describeRule = (rule: DetailRule): string =>
  */
 export function createRuleSource(out: string, app?: string): (inbound: Inbound | undefined, calls: (fn: string) => boolean) => DetailRule | "paused" | undefined {
   let control: Control = { rules: [], paused: [] };
-  let seen = -1;
-  return (inbound, calls) => {
-    const mtime = statSync(controlPath(out), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-    if (mtime !== seen) {
-      seen = mtime;
-      control = mtime ? readControl(out) : { rules: [], paused: [] };
-    }
-    // A paused app uses no rule up: the rule waits for a trace that is written.
-    if (app !== undefined && control.paused.includes(app)) return "paused";
-    const rule = control.rules.find(
+  /** Which file `control` was read from. Every write makes a new file, and two can have the same time. */
+  let seen: string | undefined;
+  /** The file could not be written: rules are counted down in memory until it changes. */
+  let stuck = false;
+  const isPaused = (): boolean => app !== undefined && control.paused.includes(app);
+  const match = (inbound: Inbound | undefined, calls: (fn: string) => boolean): DetailRule | undefined =>
+    control.rules.find(
       (r) => r.remaining > 0 && (r.app === undefined || r.app === app) && (r.url === undefined || inbound?.url.includes(r.url)) && (r.fn === undefined || calls(r.fn)),
     );
+  return (inbound, calls) => {
+    const stat = statSync(controlPath(out), { throwIfNoEntry: false });
+    const now = stat ? `${stat.mtimeMs} ${stat.ino} ${stat.size}` : "";
+    if (now !== seen) {
+      seen = now;
+      stuck = false;
+      control = stat ? readControl(out) : { rules: [], paused: [] };
+    }
+    // A paused app uses no rule up: the rule waits for a trace that is written.
+    if (isPaused()) return "paused";
+    if (!match(inbound, calls)) return undefined;
+    if (!stuck) {
+      // Read again before writing: since the last read an app may have been paused, a rule added,
+      // or this one used up by another process. Without a lock two processes can still use the
+      // same rule in the moment before the write; that costs one more detailed trace.
+      control = readControl(out);
+      // The next trace reads the file again: what is written here may be replaced at once.
+      seen = undefined;
+      if (isPaused()) return "paused";
+    }
+    const rule = match(inbound, calls);
     if (!rule) return undefined;
     rule.remaining--;
     try {
-      // Read again first: another process may have paused an app since.
-      writeControl(out, { paused: readControl(out).paused, rules: control.rules.filter((r) => r.remaining > 0) });
-      seen = statSync(controlPath(out), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+      writeControl(out, { paused: control.paused, rules: control.rules.filter((r) => r.remaining > 0) });
     } catch {
-      // A rule that cannot be counted down still applies to this trace.
+      // A rule that cannot be counted down in the file still applies to this trace.
+      stuck = true;
+      seen = now;
     }
     return rule;
   };

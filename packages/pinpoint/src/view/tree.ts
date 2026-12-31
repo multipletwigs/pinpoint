@@ -95,7 +95,7 @@ const timing = (n: TraceNode): string => `+${n.t}ms${n.dur >= 0.05 ? ` ${n.dur}m
 const notes = (n: TraceNode): string => `${n.late ? "  [after parent returned]" : ""}${n.open ? "  [still running]" : ""}${n.dropped ? "  [did not finish]" : ""}${n.resumed ? (n.waited ? `  [resumed after ${n.waited}ms]` : "  [resumed]") : ""}`;
 
 const hiddenLine = (h: Hidden): string => {
-  const sample = (x: { args: string; ret: string }): string => `(${inner(x.args)})${x.ret === "undefined" ? "" : ` → ${x.ret}`}`;
+  const sample = (x: { args: string; ret?: string }): string => `(${inner(x.args)})${x.ret === undefined || x.ret === "undefined" ? "" : ` → ${x.ret}`}`;
   const shown = h.last ? `first${sample(h.first)} … last${sample(h.last)}` : sample(h.first);
   return `${h.fn.name} ${h.fn.file}:${h.fn.line} ×${h.calls}  ${shown}  ${h.ms}ms in total`;
 };
@@ -143,7 +143,7 @@ function place(fn: TraceNode["fn"], p: Printer): string {
 const passesThrough = (n: TraceNode): boolean => n.children.length === 1 && !n.edges?.length && n.err === undefined && !n.open && !n.late && !n.dropped && !n.waited;
 
 function compactHidden(h: Hidden, p: Printer): string {
-  const sample = (x: { args: string; ret: string }): string => `(${compactArgs(x.args)})${x.ret === "undefined" || OPAQUE.test(x.ret) ? "" : ` → ${x.ret}`}`;
+  const sample = (x: { args: string; ret?: string }): string => `(${compactArgs(x.args)})${x.ret === undefined || x.ret === "undefined" || OPAQUE.test(x.ret) ? "" : ` → ${x.ret}`}`;
   const shown = h.last ? `first${sample(h.first)} … last${sample(h.last)}` : sample(h.first);
   const total = wholeMs(h.ms);
   return `${place(h.fn, p)} ×${h.calls} ${shown}${total ? `  ${total}` : ""}`;

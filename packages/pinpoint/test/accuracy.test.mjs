@@ -251,3 +251,25 @@ test("runtime handles ring wrap without crashing or corrupting newer calls", () 
   assert.equal(lines.length, 1);
   assert.equal(JSON.parse(lines[0]).tree.ret, '"ok"');
 });
+
+test("an object is [long-lived] only where its own runtime showed it in an earlier trace", () => {
+  const sites = [{ file: "a.ts", line: 1, name: "load" }];
+  const stats = { files: 1, wrapped: 1, cacheHits: 0, skipped: {}, unmapped: 0, transformMs: 0, roots: 0, late: 0, orphanEdges: 0, overwritten: 0, flushMsMax: 0, calls: 0 };
+  const config = { region: "us-east-1", nested: { deep: { deeper: true } } };
+  /** Records one trace per argument, and returns the full previews of those arguments. */
+  const record = (...args) => {
+    const lines = [];
+    const rt = createRuntime({ ...readConfig(), detail: "spine", minMs: 0 }, sites, stats, (l) => lines.push(l));
+    for (const arg of args) {
+      const id = rt.api.en(0, [arg]);
+      rt.api.rv(id, "ok");
+      rt.api.ex(id);
+      rt.flushAll();
+    }
+    return lines.map((l) => JSON.parse(l).tree).map((tree) => tree.full?.args ?? tree.args);
+  };
+  const [first, again] = record(config, config);
+  assert.doesNotMatch(first, /long-lived/);
+  assert.match(again, /\[long-lived\]/);
+  assert.equal(record("init", config)[1], first);
+});

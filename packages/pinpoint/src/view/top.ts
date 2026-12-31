@@ -178,9 +178,9 @@ function field(preview: string | undefined, name: string): string | undefined {
  * What a call returned, as a kind: a short value as is, an object or list as its shape (`{…}`,
  * `Order {…}`, `[…]`), or "threw" and the error's first line. A field name in --by tells objects apart.
  */
-function result(n: { ret?: string; err?: string }): string {
+function result(n: { ret?: string; err?: string; open?: true }): string {
   if (n.err !== undefined) return `threw ${clip(n.err.split("\n")[0]!)}`;
-  if (n.ret === undefined) return "(still running)";
+  if (n.ret === undefined) return n.open ? "(still running)" : "(no result)";
   const shape = /^([\w$]*\s*)([{[])/.exec(n.ret);
   return shape ? `${shape[1]}${shape[2] === "{" ? "{…}" : "[…]"}` : clip(n.ret);
 }
@@ -201,7 +201,7 @@ export function renderBy(records: TraceRecord[], options: ByOptions): string {
   };
   /** The written call whose counted calls to the function were most, for the hint. */
   const holders = new Map<string, number>();
-  const part = (key: string, n: { args?: string; full?: { args?: string; out?: string }; ret?: string; err?: string }): string => {
+  const part = (key: string, n: { args?: string; full?: { args?: string; out?: string }; ret?: string; err?: string; open?: true }): string => {
     if (key === "result") return result(n);
     if (key === "args") return clip(n.full?.args ?? n.args ?? "");
     return field(n.full?.args ?? n.args, key) ?? field(n.full?.out ?? n.ret, key) ?? `(no ${key})`;

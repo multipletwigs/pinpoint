@@ -145,3 +145,66 @@ test("a Go program is recorded", { skip: hasGo ? false : "Go is not installed" }
     assert.match(cli("show").stdout, /slowAdd/);
   });
 });
+
+test("Go programs are recorded as their app in pinpoint.json, from any directory", { skip: hasGo ? false : "Go is not installed" }, () => {
+  const main = (name) => `package main\n\nimport "example.com/mono/shared"\n\nfunc ${name}() { shared.Shared() }\n\nfunc main() { ${name}() }\n`;
+  const server = `package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"time"
+
+	"example.com/mono/shared"
+)
+
+func main() {
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { shared.Shared() }))
+	http.Get(s.URL)
+	time.Sleep(500 * time.Millisecond)
+}
+`;
+  const files = {
+    "go.mod": "module example.com/mono\n\ngo 1.24\n",
+    "shared/shared.go": 'package shared\n\nimport "time"\n\nfunc Shared() { time.Sleep(20 * time.Millisecond) }\n',
+    "api/main.go": main("apiWork"),
+    "worker/main.go": main("workerWork"),
+    "other/main.go": server,
+  };
+  inDir(files, (root) => {
+    const apps = (value) => writeFileSync(path.join(root, "pinpoint.json"), JSON.stringify({ out: "t.jsonl", apps: value }));
+    /** The app and the recorded functions of the one trace that `go run` writes, or undefined. */
+    const run = (dir, target) => {
+      const out = path.join(root, "t.jsonl");
+      rmSync(out, { force: true });
+      const result = spawnSync(process.execPath, [path.join(packageDir, "dist/cli.js"), "run", "go", "run", target], { cwd: path.join(root, dir), encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      if (!existsSync(out)) return undefined;
+      const lines = readFileSync(out, "utf8").trim().split("\n");
+      assert.equal(lines.length, 1);
+      const found = [];
+      const walk = (node) => {
+        if (node.fn.file) found.push(`${node.fn.file}:${node.fn.name}`);
+        node.children.forEach(walk);
+      };
+      const trace = JSON.parse(lines[0]);
+      walk(trace.tree);
+      return [trace.app, ...found];
+    };
+    const api = ["api", "api/main.go:main", "api/main.go:apiWork", "shared/shared.go:Shared"];
+
+    apps({ api: ["api", "shared"], worker: "worker" });
+    // The worker is first, so the package they share is in the build cache before the API needs it.
+    assert.deepEqual(run("worker", "."), ["worker", "main.go:main", "main.go:workerWork"]);
+    assert.deepEqual(run("api", "."), api);
+    assert.deepEqual(run(".", "./api"), api);
+    assert.deepEqual(run(".", "./worker"), ["worker", "main.go:main", "main.go:workerWork"]);
+    assert.equal(run("other", "."), undefined, "a program that is no app is not recorded");
+
+    // Go does not know that pinpoint.json changes what it compiles.
+    apps({ worker: "worker" });
+    run("worker", ".");
+    apps({ worker: ["worker", "shared"] });
+    assert.deepEqual(run("worker", "."), ["worker", "worker/main.go:main", "worker/main.go:workerWork", "shared/shared.go:Shared"]);
+  });
+});

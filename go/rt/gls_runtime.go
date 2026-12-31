@@ -14,3 +14,4 @@ func glsSetInbound(id uint64) uint64 { return runtime.PinpointSetInbound(id) }
 func glsEnterRec() bool              { return runtime.PinpointEnterRec() }
 func glsExitRec()                    { runtime.PinpointExitRec() }
 func registerRuntimeExit(fn func())  { runtime.PinpointOnExit(fn) }
+func mainFile() string               { return runtime.PinpointMainFile() }

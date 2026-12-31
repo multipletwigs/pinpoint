@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -220,6 +221,9 @@ func RegSite(file string, line int, name string) uint32 {
 }
 
 func (r *Runtime) RegisterSite(file string, line int, name string) uint32 {
+	if r.cfg.skips(file) {
+		return skippedSite
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rel := file
@@ -244,6 +248,9 @@ func isParentRel(p string) bool {
 
 // En records entry into an instrumented function and returns its call ID.
 func En(site uint32, args ...any) uint64 {
+	if site == skippedSite {
+		return 0
+	}
 	r := getRuntime()
 	if r == nil {
 		return 0
@@ -1020,25 +1027,17 @@ func (r *Runtime) buildLocked(root uint64) *TraceRecord {
 			bySite = map[uint32]*Hidden{}
 			groups[parentNode] = bySite
 		}
-		newestRet := run.newestOut
-		if newestRet == "" {
-			newestRet = "undefined"
-		}
-		newest := Sample{Args: run.newestArgs, Ret: newestRet}
+		newest := Sample{Args: run.newestArgs, Ret: run.newestOut}
 		if g := bySite[run.site]; g != nil {
 			g.Calls += run.calls
 			g.Ms += run.ms
 			g.Last = &newest
 		} else if int(run.site) < len(r.sites) {
-			oldestRet := run.oldestOut
-			if oldestRet == "" {
-				oldestRet = "undefined"
-			}
 			h := &Hidden{
 				Fn:    r.sites[run.site],
 				Calls: run.calls,
 				Ms:    run.ms,
-				First: Sample{Args: run.oldestArgs, Ret: oldestRet},
+				First: Sample{Args: run.oldestArgs, Ret: run.oldestOut},
 			}
 			if run.calls > 1 {
 				h.Last = &newest
@@ -1072,10 +1071,10 @@ func (r *Runtime) buildLocked(root uint64) *TraceRecord {
 			last = endT
 		}
 		for _, e := range node.Edges {
-			if len(e.ReqBody) > 0 && e.ReqBody[len(e.ReqBody)-1] == '\xa6' { // UTF-8 "…" ends in 0x80 0xa6
+			if strings.HasSuffix(e.ReqBody, "…") {
 				cut++
 			}
-			if len(e.ResBody) > 0 && e.ResBody[len(e.ResBody)-1] == '\xa6' {
+			if strings.HasSuffix(e.ResBody, "…") {
 				cut++
 			}
 		}
@@ -1200,13 +1199,35 @@ func (r *Runtime) writeMeta() {
 	stats.Calls = int(r.seq)
 	sites := append([]Site(nil), r.sites...)
 	r.mu.Unlock()
+	if stats.Files == 0 {
+		return
+	}
 
 	meta := TraceMeta{Stats: stats, Sites: sites}
 	data, err := json.MarshalIndent(meta, "", " ")
 	if err != nil {
 		return
 	}
+	// Written and then renamed, so a reader never sees half a file.
+	file := metaPath(r.cfg.Out, r.cfg.App)
+	tmp := file + "." + strconv.Itoa(os.Getpid()) + ".tmp"
 	r.outMu.Lock()
-	_ = os.WriteFile(r.cfg.Out+".meta.json", data, 0o644)
+	if os.WriteFile(tmp, data, 0o644) == nil {
+		_ = os.Rename(tmp, file)
+	}
 	r.outMu.Unlock()
+}
+
+// metaPath gives each app a file of its own, so apps that share a trace file do not write over
+// each other. packages/pinpoint/src/meta.ts names it the same way, and says why.
+func metaPath(out, app string) string {
+	if app == "" {
+		return out + ".meta.json"
+	}
+	return out + "." + strings.Map(func(c rune) rune {
+		if c == '-' || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			return c
+		}
+		return '_'
+	}, app) + ".meta.json"
 }

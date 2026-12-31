@@ -18,6 +18,7 @@ import (
 	pinpointgo "usepinpoint.dev/go/v2"
 	"usepinpoint.dev/go/v2/internal/astwrap"
 	"usepinpoint.dev/go/v2/internal/importcfg"
+	"usepinpoint.dev/go/v2/internal/toolexec"
 )
 
 // EnsureLinks creates cached multi-call symlinks (shim/go and pinpoint-go-toolexec)
@@ -115,7 +116,16 @@ func Main(args []string) {
 	selfPath, _ := os.Executable()
 	selfPath, _ = filepath.EvalSymlinks(selfPath)
 	toolHash := hashFile(selfPath)
-	cacheKey := shortHash(goEnv.Goversion + "|" + toolHash + "|" + rtHash)
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pinpoint-go: %v\n", err)
+		os.Exit(1)
+	}
+	cacheKey := goEnv.Goversion + "|" + toolHash + "|" + rtHash
+	if roots := toolexec.CacheKey(cwd); roots != "" {
+		cacheKey += "|" + roots
+	}
+	cacheKey = shortHash(cacheKey)
 	goCache := filepath.Join(cacheBaseDir(), "gocache-"+cacheKey)
 	if err := os.MkdirAll(goCache, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "pinpoint-go: mkdir gocache: %v\n", err)

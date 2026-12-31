@@ -85,9 +85,10 @@ export interface Hidden {
   calls: number;
   /** Sum of their durations. */
   ms: number;
-  first: { args: string; ret: string };
+  /** `ret` is absent for a Go function that returns nothing. */
+  first: { args: string; ret?: string };
   /** Present when there was more than one call. */
-  last?: { args: string; ret: string };
+  last?: { args: string; ret?: string };
 }
 
 export interface Inbound {
@@ -142,7 +143,7 @@ export interface TraceStats {
   calls: number;
 }
 
-/** Contents of `<out>.meta.json`. */
+/** Contents of `<out>.<app>.meta.json`, or `<out>.meta.json` for an app with no name. */
 export interface TraceMeta {
   stats: TraceStats;
   sites: Site[];

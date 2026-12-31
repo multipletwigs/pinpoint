@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Config } from "./config.ts";
 import type { DetailRule } from "./control.ts";
-import { preview, previewFull } from "./preview.ts";
+import { preview, previewFull, type FirstShown } from "./preview.ts";
 import { siteMatches, type Edge, type Hidden, type Inbound, type Inside, type Site, type TraceNode, type TraceRecord, type TraceStats } from "./types.ts";
 
 /** What instrumented code calls. Installed as the global `__t`. */
@@ -231,6 +231,7 @@ export function createRuntime(
   let inbound: InboundHandle | null = null;
   let inRecorder = false;
   const edgesOf = new Map<number, Edge[]>();
+  const firstShown: FirstShown = new WeakMap();
   const rootInfo = new Map<number, RootInfo>();
   const isFlushed = (root: number): boolean => seq - root >= cap || (flagsOf[root & mask]! & FLUSHED) !== 0;
 
@@ -988,8 +989,8 @@ export function createRuntime(
       const trace = openAll ? undefined : root;
       const argsVal = argsOf[s];
       const outVal = valOf[s];
-      const args = mayDiffer(argsVal) ? previewFull(argsVal, trace) : node.args;
-      const out = mayDiffer(outVal) ? previewFull(outVal, trace) : (node.err ?? node.ret);
+      const args = mayDiffer(argsVal) ? previewFull(argsVal, trace, firstShown) : node.args;
+      const out = mayDiffer(outVal) ? previewFull(outVal, trace, firstShown) : (node.err ?? node.ret);
       if (args !== node.args || out !== (node.err ?? node.ret)) {
         const full: NonNullable<TraceNode["full"]> = {};
         if (args !== node.args) full.args = args;

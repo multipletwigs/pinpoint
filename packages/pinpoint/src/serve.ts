@@ -1,10 +1,11 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createReadStream, existsSync, rmSync, statSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { clearTraces } from "./clear.ts";
 import { readControl, setPaused } from "./control.ts";
-import { clearHumanStore, getHumanView, readHumanMtime, readHumanStore } from "./human.ts";
+import { getHumanView, readHumanMtime, readHumanStore } from "./human.ts";
 import { findProject } from "./project.ts";
 import { openTraces, type OpenTraceFile } from "./view/file.ts";
 import { traceKey } from "./view/human.ts";
@@ -233,19 +234,26 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
     // request that names another host (a domain pointed at 127.0.0.1), none made by another site's page.
     const site = req.headers["sec-fetch-site"];
     if (!/^(localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(req.headers.host ?? "") || (site !== undefined && site !== "same-origin" && site !== "none")) return send(res, 403, "text/plain", "Pinpoint serves traces to its own page only.");
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    let url: URL;
+    let parts: string[];
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+      parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    } catch {
+      // "//" is not a URL, and "%ff" is not text.
+      return send(res, 400, "text/plain", "Bad request");
+    }
 
     if (req.method === "POST" && url.pathname === "/api/worktrees") {
       // Another "pinpoint view" on this machine adding its trace file. Browsers send an Origin with a POST; a command does not.
       if (req.headers.origin !== undefined || !req.headers["content-type"]?.startsWith("application/json")) return send(res, 403, "text/plain", "Only the pinpoint command adds a worktree.");
-      return void readBody(req).then(
-        (text) => {
-          const from = JSON.parse(text) as Partial<Joining>;
+      return void readJson(req).then(
+        (body) => {
+          const from = body as Partial<Joining>;
           if (typeof from.cwd !== "string" || typeof from.file !== "string" || !path.isAbsolute(from.cwd) || !path.isAbsolute(from.file)) return json(res, 400, { error: "cwd and file must be absolute paths" });
           json(res, 200, { pinpoint: true, slug: join({ cwd: from.cwd, file: from.file, explicit: from.explicit === true }).slug });
         },
-        () => json(res, 400, { error: "not JSON" }),
+        () => json(res, 400, { error: "not a JSON object" }),
       );
     }
     if (req.method === "POST" && parts[0] === "api" && (parts[2] === "apps" || parts[2] === "clear")) {
@@ -256,21 +264,24 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
       if (parts[2] === "clear") {
         // What "pinpoint clear" does: the file goes, and the recorder starts a new one at its next trace.
         try {
-          rmSync(worktree.file, { force: true });
-          clearHumanStore(worktree.file);
+          clearTraces(worktree.file);
         } catch (error) {
           return json(res, 500, { error: `cannot clear ${worktree.file}: ${(error as Error).message}` });
         }
         return json(res, 200, { cleared: true });
       }
-      return void readBody(req).then(
-        (text) => {
-          const { app, paused } = JSON.parse(text) as { app?: unknown; paused?: unknown };
+      return void readJson(req).then(
+        (body) => {
+          const { app, paused } = body as { app?: unknown; paused?: unknown };
           if (typeof app !== "string" || !app || app.length > 200 || typeof paused !== "boolean") return json(res, 400, { error: "app and paused are needed" });
-          setPaused(worktree.file, app, paused);
+          try {
+            setPaused(worktree.file, app, paused);
+          } catch (error) {
+            return json(res, 500, { error: `cannot pause or resume ${app}: ${(error as Error).message}` });
+          }
           json(res, 200, { apps: appsOf(worktree) });
         },
-        () => json(res, 400, { error: "not JSON" }),
+        () => json(res, 400, { error: "not a JSON object" }),
       );
     }
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "GET only");
@@ -330,7 +341,8 @@ export async function viewTraces(options: ViewOptions): Promise<void> {
     const asset = parts[0] === "assets" && wanted.startsWith(PAGE) && existsSync(wanted) && statSync(wanted).isFile() ? wanted : path.join(PAGE, "index.html");
     res.writeHead(200, { "content-type": TYPES[path.extname(asset)] ?? "application/octet-stream", "cache-control": parts[0] === "assets" ? "max-age=31536000, immutable" : "no-store", "x-content-type-options": "nosniff" });
     if (req.method === "HEAD") res.end();
-    else createReadStream(asset).pipe(res);
+    // The page can be gone for a moment while it is being built again.
+    else createReadStream(asset).on("error", () => res.destroy()).pipe(res);
   });
 
   let port = options.port;
@@ -364,6 +376,12 @@ function readBody(req: IncomingMessage): Promise<string> {
     req.on("end", () => resolve(text));
     req.on("error", reject);
   });
+}
+
+async function readJson(req: IncomingMessage): Promise<object> {
+  const body = JSON.parse(await readBody(req)) as unknown;
+  if (typeof body !== "object" || body === null) throw new Error("not an object");
+  return body;
 }
 
 function openBrowser(address: string): void {

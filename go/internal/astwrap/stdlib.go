@@ -12,6 +12,19 @@ import (
 // It exports scalar GLS accessors directly from runtime — zero //go:linkname needed!
 const RuntimeGLSSource = `package runtime
 
+import "unsafe"
+
+// PinpointMainFile returns the source file of the program's main function.
+func PinpointMainFile() string {
+	fn := main_main
+	f := FuncForPC(**(**uintptr)(unsafe.Pointer(&fn)))
+	if f == nil {
+		return ""
+	}
+	file, _ := f.FileLine(f.Entry())
+	return file
+}
+
 func PinpointGetCall() uint64 {
 	if gp := getg(); gp != nil {
 		return gp.pinpointCall
