@@ -1,4 +1,5 @@
 import type { Edge, TraceNode, TraceRecord } from "../types.ts";
+import { matchSites } from "./moved.ts";
 import { headline, inner } from "./shared.ts";
 import { numberedCalls } from "./tree.ts";
 
@@ -13,19 +14,21 @@ export interface DiffOptions {
 const SLOWER_RATIO = 2;
 const SLOWER_MS = 5;
 const VALUE_CHARS = 160;
+/** Moved functions named in the note about them; the rest are counted. */
+const MOVED_SHOWN = 3;
 
-const key = (fn: TraceNode["fn"]): string => `${fn.file}:${fn.line}:${fn.name}`;
+type Key = (fn: TraceNode["fn"]) => string;
 const place = (fn: TraceNode["fn"]): string => (fn.file ? `${fn.name} ${fn.file}:${fn.line}` : fn.name);
 const clip = (s: string): string => (s.length > VALUE_CHARS ? `${s.slice(0, VALUE_CHARS)}…` : s);
 const under = (n: TraceNode): number => (n.hiddenCalls ?? 0) + n.children.reduce((sum, c) => sum + 1 + under(c), 0);
 const request = (e: Edge): string => `${e.rpc ? `${e.rpc} ` : ""}${e.method} ${e.url.split("?")[0]} → ${e.error ? `✗ ${e.error}` : (e.status ?? "?")}`;
 
 /** For each child of `a`, the child of `b` it lines up with: the longest run of the same functions in the same order. */
-function align(a: TraceNode[], b: TraceNode[]): Map<TraceNode, TraceNode> {
+function align(a: TraceNode[], b: TraceNode[], keyA: Key, keyB: Key): Map<TraceNode, TraceNode> {
   const pairs = new Map<TraceNode, TraceNode>();
   if (!a.length || !b.length) return pairs;
-  const ka = a.map((n) => key(n.fn));
-  const kb = b.map((n) => key(n.fn));
+  const ka = a.map((n) => keyA(n.fn));
+  const kb = b.map((n) => keyB(n.fn));
   // Trim identical leading and trailing calls so matching or near-matching lists skip the O(N*M) DP table.
   let prefix = 0;
   const minLen = Math.min(a.length, b.length);
@@ -69,6 +72,7 @@ function align(a: TraceNode[], b: TraceNode[]): Map<TraceNode, TraceNode> {
  * line names the call by its handle in the trace it is in, ready for `pinpoint call`.
  */
 export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b: string }, options: DiffOptions = {}): string {
+  const { keyA, keyB, moved } = matchSites(a.tree, b.tree);
   const handleA = new Map(numberedCalls(a).map((n, i) => [n, i + 1]));
   const handleB = new Map(numberedCalls(b).map((n, i) => [n, i + 1]));
   const tagA = (n: TraceNode): string => `A#${handleA.get(n)}`;
@@ -126,7 +130,7 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
     }
 
     // How often each function was called directly from here, written or counted.
-    const tally = (n: TraceNode): Map<string, { calls: number; fn: TraceNode["fn"] }> => {
+    const tally = (n: TraceNode, key: Key): Map<string, { calls: number; fn: TraceNode["fn"] }> => {
       const counts = new Map<string, { calls: number; fn: TraceNode["fn"] }>();
       const bump = (fn: TraceNode["fn"], calls: number): void => {
         const entry = counts.get(key(fn)) ?? { calls: 0, fn };
@@ -137,13 +141,13 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
       for (const h of n.hidden ?? []) bump(h.fn, h.calls);
       return counts;
     };
-    const countX = tally(x);
-    const countY = tally(y);
-    const pairs = align(x.children, y.children);
+    const countX = tally(x, keyA);
+    const countY = tally(y, keyB);
+    const pairs = align(x.children, y.children, keyA, keyB);
     const paired = new Set(pairs.values());
     const reported = new Set<string>();
     const lone = (n: TraceNode, side: "A" | "B"): void => {
-      const k = key(n.fn);
+      const k = (side === "A" ? keyA : keyB)(n.fn);
       const mine = (side === "A" ? countX : countY).get(k)!.calls;
       const theirs = (side === "A" ? countY : countX).get(k)?.calls ?? 0;
       if (theirs === 0) {
@@ -151,7 +155,7 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
         inside(`${side === "A" ? "-" : "+"} ${side === "A" ? tagA(n) : tagB(n)} ${place(n.fn)}(${clip(inner(n.args))})${n.err !== undefined ? ` ✗ ${clip(n.err)}` : ""}  (${side} only${below ? `, ${below} ${below === 1 ? "call" : "calls"} under it` : ""})`, n.t);
       } else if (mine === theirs) {
         // The same call is only counted on the other side. A single one still has its arguments and result there.
-        const counted = (side === "A" ? y : x).hidden?.find((h) => key(h.fn) === k);
+        const counted = (side === "A" ? y : x).hidden?.find((h) => (side === "A" ? keyB : keyA)(h.fn) === k);
         if (mine !== 1 || !counted) uneven++;
         else {
           const tag = side === "A" ? tagA(n) : tagB(n);
@@ -172,16 +176,16 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
     }
     // Functions only counted (never written) on one side and absent on the other.
     if (x.hidden?.length) {
-      const childKeysX = new Set(x.children.map((c) => key(c.fn)));
+      const childKeysX = new Set(x.children.map((c) => keyA(c.fn)));
       for (const h of x.hidden) {
-        const k = key(h.fn);
+        const k = keyA(h.fn);
         if (!countY.has(k) && !childKeysX.has(k)) inside(`- ${place(h.fn)} ×${h.calls}  (A only, counted)`);
       }
     }
     if (y.hidden?.length) {
-      const childKeysY = new Set(y.children.map((c) => key(c.fn)));
+      const childKeysY = new Set(y.children.map((c) => keyB(c.fn)));
       for (const h of y.hidden) {
-        const k = key(h.fn);
+        const k = keyB(h.fn);
         if (!countX.has(k) && !childKeysY.has(k)) inside(`+ ${place(h.fn)} ×${h.calls}  (B only, counted)`);
       }
     }
@@ -190,7 +194,7 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
   })(a.tree, b.tree, 0, 0, Infinity);
 
   const out = [`A ${names.a}  ${headline(a)}  ${a.calls} calls  ${a.ms ?? "?"}ms`, `B ${names.b}  ${headline(b)}  ${b.calls} calls  ${b.ms ?? "?"}ms`];
-  if (key(a.tree.fn) !== key(b.tree.fn)) out.push(`These start in different functions (${place(a.tree.fn)} and ${place(b.tree.fn)}), so few calls will match.`);
+  if (keyA(a.tree.fn) !== keyB(b.tree.fn)) out.push(`These start in different functions (${place(a.tree.fn)} and ${place(b.tree.fn)}), so few calls will match.`);
   const whatA = a.inbound ? `${a.inbound.method} ${a.inbound.url.split("?")[0]} → ${a.status ?? "?"}` : a.name;
   const whatB = b.inbound ? `${b.inbound.method} ${b.inbound.url.split("?")[0]} → ${b.status ?? "?"}` : b.name;
   if (whatA !== whatB) out.push(`! A is ${whatA}  |  B is ${whatB}`);
@@ -210,6 +214,10 @@ export function renderDiff(a: TraceRecord, b: TraceRecord, names: { a: string; b
     if (found.length > limit) out.push(`(${limit} of ${found.length} shown; --limit ${found.length} for all)`);
   }
   if (uneven) out.push(`${uneven} ${uneven === 1 ? "call is" : "calls are"} written in one trace and only counted in the other, so what is under ${uneven === 1 ? "it" : "them"} was not compared. "pinpoint detail full" on both runs compares everything.`);
+  if (moved.length) {
+    const shown = moved.slice(0, MOVED_SHOWN).map((m) => `${place(m.a)} → :${m.b.line}`).join(", ");
+    out.push(`${moved.length} ${moved.length === 1 ? "function is" : "functions are"} on another line in B and compared as the same: ${shown}${moved.length > MOVED_SHOWN ? `, and ${moved.length - MOVED_SHOWN} more` : ""}.`);
+  }
   if (!options.values) out.push("Arguments and returned values are not compared; --values adds them.");
   return out.join("\n");
 }
