@@ -54,7 +54,7 @@ const clock = (wall: string): string => new Date(wall).toTimeString().slice(0, 8
 const inner = (s: string): string => (s.startsWith("[") ? s.slice(1, -1) : s);
 const place = (fn: { file: string; line: number }): string => (fn.file ? `${fn.file}:${fn.line}` : "");
 const span = (n: TraceNode): number => n.children.reduce((end, c) => Math.max(end, span(c)), n.t + n.dur);
-const sample = (x: { args: string; ret: string }): string => `(${inner(x.args)})${x.ret === "undefined" ? "" : ` → ${x.ret}`}`;
+const sample = (x: { args: string; ret?: string }): string => `(${inner(x.args)})${x.ret === undefined || x.ret === "undefined" ? "" : ` → ${x.ret}`}`;
 const failed = (status?: number): string => ((status ?? 0) >= 400 ? "err" : "");
 
 const root = document.querySelector<HTMLElement>("#view")!;

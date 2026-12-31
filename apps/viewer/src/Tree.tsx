@@ -43,7 +43,7 @@ const span = (n: TraceNode): number => {
   return end
 }
 const named = (fn: { name: string; file: string; line: number }, query: string) => query !== '' && `${fn.name} ${fn.file}:${fn.line}`.toLowerCase().includes(query)
-const sample = (x: { args: string; ret: string }) => `(${inner(x.args)})${x.ret === 'undefined' ? '' : ` → ${x.ret}`}`
+const sample = (x: { args: string; ret?: string }) => `(${inner(x.args)})${x.ret === undefined || x.ret === 'undefined' ? '' : ` → ${x.ret}`}`
 const ms = (n: number) => `${+n.toFixed(2)}ms`
 
 /**
