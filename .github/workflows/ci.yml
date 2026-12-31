@@ -33,7 +33,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - run: node --test scripts/
+      - run: node --test scripts/release.test.mjs
       # Runs prepack, so a package that cannot be built fails here and not at release.
       - run: npm pack --dry-run
         working-directory: packages/pinpoint
