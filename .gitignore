@@ -2,9 +2,7 @@ node_modules/
 dist/
 go/bin/
 *.jsonl
-*.jsonl.meta.json
-*.jsonl.human.json
-*.jsonl.control.json
+*.jsonl.*
 *.tsbuildinfo
 # Copied from the root README when the package is packed.
 packages/pinpoint/README.md

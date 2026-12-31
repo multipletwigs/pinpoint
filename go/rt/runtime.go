@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -1196,13 +1197,35 @@ func (r *Runtime) writeMeta() {
 	stats.Calls = int(r.seq)
 	sites := append([]Site(nil), r.sites...)
 	r.mu.Unlock()
+	if stats.Files == 0 {
+		return
+	}
 
 	meta := TraceMeta{Stats: stats, Sites: sites}
 	data, err := json.MarshalIndent(meta, "", " ")
 	if err != nil {
 		return
 	}
+	// Written and then renamed, so a reader never sees half a file.
+	file := metaPath(r.cfg.Out, r.cfg.App)
+	tmp := file + "." + strconv.Itoa(os.Getpid()) + ".tmp"
 	r.outMu.Lock()
-	_ = os.WriteFile(r.cfg.Out+".meta.json", data, 0o644)
+	if os.WriteFile(tmp, data, 0o644) == nil {
+		_ = os.Rename(tmp, file)
+	}
 	r.outMu.Unlock()
+}
+
+// metaPath gives each app a file of its own, so apps that share a trace file do not write over
+// each other. packages/pinpoint/src/meta.ts names it the same way, and says why.
+func metaPath(out, app string) string {
+	if app == "" {
+		return out + ".meta.json"
+	}
+	return out + "." + strings.Map(func(c rune) rune {
+		if c == '-' || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			return c
+		}
+		return '_'
+	}, app) + ".meta.json"
 }

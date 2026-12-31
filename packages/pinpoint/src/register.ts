@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -6,10 +6,11 @@ import { openPlanCache } from "./cache.ts";
 import { readConfig, type Config } from "./config.ts";
 import { createRuleSource } from "./control.ts";
 import { installEdges } from "./edges.ts";
+import { writeMeta } from "./meta.ts";
 import { createRuntime } from "./runtime.ts";
 import { externalMapUrl, readInlineMap, type RawSourceMap } from "./sourcemap.ts";
 import { apply, plan } from "./transform.ts";
-import type { Site, TraceMeta, TraceStats } from "./types.ts";
+import type { Site, TraceStats } from "./types.ts";
 
 const SOURCE_FILE = /\.[mc]?[tj]sx?$/;
 
@@ -45,11 +46,10 @@ export function install(config: Config = readConfig()): void {
     calls: 0,
   };
 
-  const writeMeta = (): void => {
+  const saveMeta = (): void => {
     clearTimeout(metaTimer);
     metaTimer = undefined;
-    const meta: TraceMeta = { stats: { ...stats, transformMs: +stats.transformMs.toFixed(1), calls: runtime.callCount() }, sites };
-    writeFileSync(`${config.out}.meta.json`, JSON.stringify(meta, null, 1));
+    writeMeta(config.out, config.app, { stats: { ...stats, transformMs: +stats.transformMs.toFixed(1), calls: runtime.callCount() }, sites });
   };
   // The meta file lists every instrumented function, so it is written shortly after a trace, not with each one.
   let metaTimer: NodeJS.Timeout | undefined;
@@ -59,7 +59,7 @@ export function install(config: Config = readConfig()): void {
     stats,
     (line) => {
       appendFileSync(config.out, `${line}\n`);
-      metaTimer ??= setTimeout(writeMeta, 500).unref();
+      metaTimer ??= setTimeout(saveMeta, 500).unref();
     },
     createRuleSource(config.out, config.app),
     0,
@@ -123,7 +123,7 @@ export function install(config: Config = readConfig()): void {
 
   const finish = (): void => {
     runtime.flushAll();
-    writeMeta();
+    saveMeta();
     cache.save();
   };
   process.on("exit", finish);

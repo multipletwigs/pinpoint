@@ -142,7 +142,7 @@ export interface TraceStats {
   calls: number;
 }
 
-/** Contents of `<out>.meta.json`. */
+/** Contents of `<out>.<app>.meta.json`, or `<out>.meta.json` for an app with no name. */
 export interface TraceMeta {
   stats: TraceStats;
   sites: Site[];
