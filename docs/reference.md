@@ -261,7 +261,7 @@ How much a trace holds is not a setting. `pinpoint detail` changes it on the run
 - Async generators, constructors and getters/setters are not recorded (calls made inside them are).
 - The recorder never runs app code to describe a value: getters show as `<getter>`, proxies as `Proxy`.
 - Calls into `node_modules` are not recorded, so a database or Redis command shows only if your own code wraps it. Outgoing HTTP is the exception.
-- Requests made with Node's `http` module show method, URL and status, not bodies.
+- Requests made with Node's `http` module show method, URL and status or error, not bodies.
 - A request, the worker job that finishes it and the calls another service makes for it are separate traces; they are not linked.
 - A sync function that returns a promise is recorded at the moment it returns. Your promise is returned untouched; the settle time is on the async function that produced it.
 - Under tsx, files loaded with `require()` are not recorded (tsx compiles them outside Node's load hook). Files loaded with `import` are.
