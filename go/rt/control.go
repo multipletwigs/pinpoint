@@ -159,7 +159,7 @@ func (rs *ruleSource) mayApply(inbound *Inbound) bool {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	rules := rs.control.Rules
-	if st.ModTime().UnixNano() != rs.seen {
+	if !rs.known || !sameControl(st, rs.seen) {
 		rules = readControlFile(rs.path()).Rules
 	}
 	for _, r := range rules {
