@@ -55,6 +55,15 @@ jobs:
       - run: npm publish
         working-directory: packages/pinpoint
 
+  github-packages:
+    needs: [release-please, publish]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/github-packages.yml
+    with:
+      tag: ${{ needs.release-please.outputs.npm-tag }}
+
   # usepinpoint names the Go recorder release it installs, so a new one needs a pull request there.
   use-go-recorder:
     needs: release-please
