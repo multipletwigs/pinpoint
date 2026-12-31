@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -347,5 +348,117 @@ func TestLongLivedReusedAddress(t *testing.T) {
 			seen[uintptr(unsafe.Pointer(o))] = true
 		}
 		runtime.GC()
+	}
+}
+
+// newTestRuntime writes a trace only when it is told to, and hands back what it wrote.
+func newTestRuntime(t *testing.T, capBits uint) (r *Runtime, lines *[]string, site uint32) {
+	dir := t.TempDir()
+	lines = &[]string{}
+	r = NewRuntime(Config{
+		Enabled: true, App: "svc", Root: dir, Out: filepath.Join(dir, "t.jsonl"),
+		QuietMs: 3600000, CapBits: capBits, Detail: "spine", MinMs: 1000, Snapshot: "call",
+	}, func(line string) { *lines = append(*lines, line) })
+	r.mu.Lock()
+	r.closeStartupLocked()
+	r.mu.Unlock()
+	glsSetInbound(0)
+	glsSetCall(0)
+	t.Cleanup(func() { glsSetCall(0) })
+	return r, lines, r.RegisterSite("app.go", 10, "work")
+}
+
+func expectNothingHeld(t *testing.T, r *Runtime) {
+	t.Helper()
+	for _, s := range r.slots {
+		if (s.args != "" && s.args != "[]") || s.fullArgs != "" || s.out != "" || s.fullOut != "" {
+			t.Errorf("call %d still holds args %q %q, out %q %q", s.id, s.args, s.fullArgs, s.out, s.fullOut)
+		}
+	}
+	if len(r.edgesOf) != 0 {
+		t.Errorf("edges of %d calls are still held", len(r.edgesOf))
+	}
+}
+
+func TestWrittenTraceIsReleased(t *testing.T) {
+	long := strings.Repeat("v", 100)
+	for _, paused := range []bool{false, true} {
+		r, lines, site := newTestRuntime(t, 6)
+		if paused {
+			if err := os.WriteFile(r.cfg.Out+".control.json", []byte(`{"rules":[],"paused":["svc"]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		root := r.Enter(site, long)
+		r.addEdgeToCall(root, &Edge{Kind: "http"})
+		for _, v := range []string{"oldest", "between", "newest"} {
+			r.Exit(r.Enter(site, v, long), v)
+		}
+		r.Exit(root, long)
+		r.flush(root)
+		expectNothingHeld(t, r)
+
+		// What was written is not touched by the release.
+		if paused {
+			if len(*lines) != 0 {
+				t.Fatalf("a paused app wrote %s", (*lines)[0])
+			}
+			continue
+		}
+		var rec TraceRecord
+		if err := json.Unmarshal([]byte((*lines)[0]), &rec); err != nil {
+			t.Fatal(err)
+		}
+		h := rec.Tree.Hidden[0]
+		if rec.Tree.Full == nil || !strings.Contains(rec.Tree.Full.Out, long) || len(rec.Tree.Edges) != 1 || h.First.Ret != `"oldest"` || h.Last.Ret != `"newest"` {
+			t.Errorf("values are missing from %s", (*lines)[0])
+		}
+	}
+}
+
+func TestCallOpenWhenItsTraceIsWritten(t *testing.T) {
+	r, _, site := newTestRuntime(t, 6)
+	root := r.Enter(site, "root")
+	returns, panics := r.Enter(site, "a"), r.Enter(site, "b")
+	r.flush(root)
+	r.snapshotArgs(returns, root, []any{"late"})
+	r.Exit(returns, "late")
+	r.ExitPanic(panics, "late")
+	r.addEdgeToCall(root, &Edge{Kind: "http"})
+	r.Exit(root, "late")
+	expectNothingHeld(t, r)
+	if r.stats.OrphanEdges != 1 {
+		t.Errorf("expected 1 orphan edge, got %d", r.stats.OrphanEdges)
+	}
+}
+
+func TestReusedSlotIsNotTouched(t *testing.T) {
+	r, lines, site := newTestRuntime(t, 3)
+	old := r.Enter(site, "old")
+	r.addEdgeToCall(old, &Edge{Kind: "http"})
+	glsSetCall(0)
+	root := r.Enter(site, "root")
+	for r.seq < old+r.cap {
+		r.Enter(site, "new")
+	}
+	owner := &r.slots[old&r.mask]
+	if len(r.edgesOf) != 0 {
+		t.Error("the edges of an overwritten call are still held")
+	}
+	want := *owner
+	if want.id != old+r.cap || want.args != `["new"]` {
+		t.Fatalf("the slot was not reused: %+v", want)
+	}
+	r.snapshotArgs(old, old, []any{"late"})
+	r.Exit(old, "late")
+	r.ExitPanic(old, "late")
+	r.addEdgeToCall(old, &Edge{Kind: "http"})
+	r.flush(old)
+	if *owner != want || len(r.edgesOf) != 0 {
+		t.Errorf("a late exit changed the new owner of its slot: %+v, was %+v", *owner, want)
+	}
+	r.flush(root)
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], `[\"new\"]`) || strings.Contains((*lines)[0], "late") {
+		t.Errorf("unexpected trace: %q", *lines)
 	}
 }
