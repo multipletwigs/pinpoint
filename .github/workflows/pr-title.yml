@@ -14,8 +14,8 @@ jobs:
       - env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
-          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: [^ ]'
+          pattern='^((feat|fix|perf|refactor|revert)\((go|node|go,node|node,go)\)|(docs|test|build|ci|chore)(\([a-z0-9,-]+\))?)!?: [^ ]'
           if ! [[ "$TITLE" =~ $pattern ]]; then
-            echo "::error::Start the title with a type, such as \"feat: add clear --except\" or \"fix: ...\". See CONTRIBUTING.md."
+            echo "::error::Say what the change is and which side it is for: \"feat(go): ...\", \"fix(node): ...\" or \"feat(go,node): ...\". docs, test, build, ci and chore need no side. See CONTRIBUTING.md."
             exit 1
           fi

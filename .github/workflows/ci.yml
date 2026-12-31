@@ -4,7 +4,14 @@ on:
   pull_request:
   push:
     branches: [main]
+  # How scripts/release.mjs starts CI on the release pull request.
+  workflow_dispatch:
   workflow_call:
+    inputs:
+      released:
+        description: Whether this version is tagged, so that Go can install it.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +33,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+      - run: node --test scripts/release.test.mjs
       # Runs prepack, so a package that cannot be built fails here and not at release.
       - run: npm pack --dry-run
         working-directory: packages/pinpoint
@@ -38,11 +46,12 @@ jobs:
         with:
           go-version: stable
           cache: false
-      - run: make test
-        working-directory: packages/pinpoint-go
+      - run: go test -race ./...
+        working-directory: go
 
-  # What a user gets: the packed npm package, and the Go recorder release it names.
+  # What a user gets: the packed npm package, and the newest Go recorder for it.
   package:
+    if: inputs.released
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

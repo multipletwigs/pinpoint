@@ -15,9 +15,9 @@ import (
 	"runtime"
 	"strings"
 
-	pinpointgo "github.com/multipletwigs/pinpoint/packages/pinpoint-go"
-	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/astwrap"
-	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/importcfg"
+	pinpointgo "usepinpoint.dev/go/v2"
+	"usepinpoint.dev/go/v2/internal/astwrap"
+	"usepinpoint.dev/go/v2/internal/importcfg"
 )
 
 // EnsureLinks creates cached multi-call symlinks (shim/go and pinpoint-go-toolexec)

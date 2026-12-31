@@ -81,7 +81,7 @@ import (
 	"bufio"
 	"net"
 
-	pinpoint_rt "github.com/multipletwigs/pinpoint/packages/pinpoint-go/rt"
+	pinpoint_rt "usepinpoint.dev/go/v2/rt"
 )
 
 type pinpointRW struct {
