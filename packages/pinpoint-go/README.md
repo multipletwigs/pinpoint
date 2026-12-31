@@ -62,7 +62,7 @@ In this repository `pinpoint run` builds and uses the recorder from this directo
 The Go recorder has its own version. Pushing a tag is the whole release:
 
 ```sh
-git tag packages/pinpoint-go/v0.2.0
+git tag -m "pinpoint-go 0.2.0" packages/pinpoint-go/v0.2.0
 git push origin packages/pinpoint-go/v0.2.0
 ```
 
