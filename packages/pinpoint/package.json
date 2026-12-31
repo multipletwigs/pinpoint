@@ -1,6 +1,6 @@
 {
   "name": "usepinpoint",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Record what a Node.js or Go process actually did, call by call, for agents to read.",
   "keywords": [
     "trace",
