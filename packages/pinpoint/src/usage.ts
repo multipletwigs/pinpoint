@@ -160,6 +160,8 @@ const SECTIONS: Record<string, string> = {
       - ⇢ / + ⇢           an outgoing request made in only one
       ⏱ name  A#3 4ms | B#3 31ms            at least twice as slow, and by 5 ms or more
     A#n and B#n are handles in each trace, for "pinpoint call <trace> <n>".
+    A function that an edit moved to another line is still compared; a line under the
+    differences names the ones matched that way.
     --values  also report calls whose arguments or returned value differ. Off by default,
               since ids and times differ in every run.`,
   detail: `pinpoint detail full [--fn <name>] [--url <part>] [--app <name>] [--count <n>]
