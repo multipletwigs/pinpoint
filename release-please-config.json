@@ -5,8 +5,9 @@
   "packages": {
     "packages/pinpoint": {
       "release-type": "node",
-      "component": "node",
-      "tag-separator": "/"
+      "component": "usepinpoint",
+      "include-component-in-tag": false,
+      "changelog-type": "github"
     },
     "packages/pinpoint-go": {
       "release-type": "go",

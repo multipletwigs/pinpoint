@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The release to copy, such as node/v2.1.0
+        description: The release to copy, such as v2.1.0
         type: string
         required: true
 
