@@ -12,6 +12,7 @@
     "test": "pnpm -r test",
     "shop": "pnpm --silent --filter viewer... build && node examples/shop/start.mjs",
     "dev": "pnpm --filter viewer dev",
-    "site": "pnpm --filter site dev"
+    "site": "pnpm --filter site dev",
+    "release": "node scripts/release.mjs"
   }
 }
