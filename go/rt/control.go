@@ -147,3 +147,25 @@ func (rs *ruleSource) check(inbound *Inbound, callsFn func(string) bool) (*Detai
 	}
 	return &matched, false
 }
+
+// mayApply tells whether a waiting rule could match a trace that starts now, for what has to be
+// decided before the trace is written. Which functions it calls is not known yet. It changes
+// nothing: check matches the rule, and counts it as used.
+func (rs *ruleSource) mayApply(inbound *Inbound) bool {
+	st, err := os.Stat(rs.path())
+	if err != nil {
+		return false
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rules := rs.control.Rules
+	if st.ModTime().UnixNano() != rs.seen {
+		rules = readControlFile(rs.path()).Rules
+	}
+	for _, r := range rules {
+		if r.Remaining > 0 && (r.App == "" || r.App == rs.app) && (r.URL == "" || inbound != nil && strings.Contains(inbound.URL, r.URL)) {
+			return true
+		}
+	}
+	return false
+}
