@@ -419,9 +419,10 @@ func TestWrittenTraceIsReleased(t *testing.T) {
 func TestCallOpenWhenItsTraceIsWritten(t *testing.T) {
 	r, _, site := newTestRuntime(t, 6)
 	root := r.Enter(site, "root")
+	rs := r.roots[root]
 	returns, panics := r.Enter(site, "a"), r.Enter(site, "b")
 	r.flush(root)
-	r.snapshotArgs(returns, root, []any{"late"})
+	r.snapshotArgs(returns, rs, []any{"late"})
 	r.Exit(returns, "late")
 	r.ExitPanic(panics, "late")
 	r.addEdgeToCall(root, &Edge{Kind: "http"})
@@ -435,6 +436,7 @@ func TestCallOpenWhenItsTraceIsWritten(t *testing.T) {
 func TestReusedSlotIsNotTouched(t *testing.T) {
 	r, lines, site := newTestRuntime(t, 3)
 	old := r.Enter(site, "old")
+	rs := r.roots[old]
 	r.addEdgeToCall(old, &Edge{Kind: "http"})
 	glsSetCall(0)
 	root := r.Enter(site, "root")
@@ -449,7 +451,7 @@ func TestReusedSlotIsNotTouched(t *testing.T) {
 	if want.id != old+r.cap || want.args != `["new"]` {
 		t.Fatalf("the slot was not reused: %+v", want)
 	}
-	r.snapshotArgs(old, old, []any{"late"})
+	r.snapshotArgs(old, rs, []any{"late"})
 	r.Exit(old, "late")
 	r.ExitPanic(old, "late")
 	r.addEdgeToCall(old, &Edge{Kind: "http"})
@@ -460,5 +462,75 @@ func TestReusedSlotIsNotTouched(t *testing.T) {
 	r.flush(root)
 	if len(*lines) != 1 || !strings.Contains((*lines)[0], `[\"new\"]`) || strings.Contains((*lines)[0], "late") {
 		t.Errorf("unexpected trace: %q", *lines)
+	}
+}
+
+func TestDetailRuleStoresFullValues(t *testing.T) {
+	type pool struct {
+		DSN  string
+		Size int
+	}
+	shared := &pool{DSN: "postgres://db", Size: 10}
+	long := strings.Repeat("v", 100)
+	full := `{"rules":[{"detail":"full","remaining":1%s}]}`
+	for _, c := range []struct {
+		name, control string
+		open, kept    bool
+	}{
+		{"no rule", "", false, false},
+		{"any trace", strings.ReplaceAll(full, "%s", ""), true, true},
+		{"this url", strings.ReplaceAll(full, "%s", `,"url":"/orders","app":"svc"`), true, true},
+		{"another url", strings.ReplaceAll(full, "%s", `,"url":"/users"`), false, false},
+		{"another app", strings.ReplaceAll(full, "%s", `,"app":"web"`), false, false},
+		{"used up", `{"rules":[{"detail":"full","remaining":0}]}`, false, false},
+		{"a function it calls", strings.ReplaceAll(full, "%s", `,"fn":"query"`), true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resetFirstShown(t)
+			r, lines, site := newTestRuntime(t, 6)
+			query := r.RegisterSite("app.go", 20, "query")
+			record := func() TraceRecord {
+				inb := r.beginInbound(Inbound{Method: "GET", URL: "/orders"})
+				glsSetInbound(inb)
+				defer glsSetInbound(0)
+				root := r.Enter(site, shared)
+				r.Exit(r.Enter(query, shared), long)
+				r.Exit(root, shared)
+				r.endInbound(inb, 200)
+				r.flush(root)
+				var rec TraceRecord
+				if err := json.Unmarshal([]byte((*lines)[len(*lines)-1]), &rec); err != nil {
+					t.Fatal(err)
+				}
+				return rec
+			}
+			record()
+			path := r.cfg.Out + ".control.json"
+			if c.control != "" {
+				if err := os.WriteFile(path, []byte(c.control), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.rules.mayApply(&Inbound{URL: "/orders"})
+			if data, _ := os.ReadFile(path); string(data) != c.control {
+				t.Fatalf("starting a trace changed the rules to %s", data)
+			}
+			rec := record()
+			line := (*lines)[1]
+			if open := !strings.Contains(line, longLivedTag); open != c.open {
+				t.Errorf("long-lived objects open: %v, want %v, in %s", open, c.open, line)
+			}
+			if kept := len(rec.Tree.Children) == 1; kept != c.kept {
+				t.Fatalf("query kept: %v, want %v", kept, c.kept)
+			}
+			if c.kept && (rec.Tree.Children[0].Full == nil || rec.Tree.Children[0].Full.Out != `"`+long+`"`) {
+				t.Errorf("the quick call lost its full result: %s", line)
+			}
+			// The rule is used up, so the next trace closes them again.
+			record()
+			if !strings.Contains((*lines)[2], longLivedTag) {
+				t.Errorf("long-lived objects are open without a rule: %s", (*lines)[2])
+			}
+		})
 	}
 }

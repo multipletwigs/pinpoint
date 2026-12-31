@@ -62,6 +62,7 @@ type rootState struct {
 	hasQuietAt  bool
 	flushed     bool
 	inboundID   uint64
+	openAll     bool // a detail rule may apply: store full values, without closing long-lived objects
 }
 
 type inboundHandle struct {
@@ -358,12 +359,13 @@ func (r *Runtime) Enter(site uint32, args ...any) uint64 {
 						inbound:   &ih.info,
 						held:      true,
 						inboundID: inbID,
+						openAll:   r.openAllLocked(&ih.info),
 					}
 					r.roots[id] = rs
 					r.stats.Roots++
 					r.initSlotLocked(id, site, 0, id, prevCall, now, rs)
 					r.mu.Unlock()
-					r.snapshotArgs(id, id, args)
+					r.snapshotArgs(id, rs, args)
 					glsSetCall(id)
 					return id
 				}
@@ -392,8 +394,9 @@ func (r *Runtime) Enter(site uint32, args ...any) uint64 {
 			r.stats.Late++
 		}
 		rs = &rootState{
-			root: id,
-			wall: time.Now(),
+			root:    id,
+			wall:    time.Now(),
+			openAll: r.openAllLocked(nil),
 		}
 		r.roots[id] = rs
 		r.stats.Roots++
@@ -404,23 +407,35 @@ func (r *Runtime) Enter(site uint32, args ...any) uint64 {
 	r.initSlotLocked(id, site, parent, root, prevCall, now, rs)
 	r.mu.Unlock()
 
-	r.snapshotArgs(id, root, args)
+	r.snapshotArgs(id, rs, args)
 	glsSetCall(id)
 	return id
 }
 
-func (r *Runtime) snapshotArgs(id, root uint64, args []any) {
+func (r *Runtime) openAllLocked(inbound *Inbound) bool {
+	return r.cfg.Detail == "full" || r.rules.mayApply(inbound)
+}
+
+// previewTrace is the trace that full values of rs are described for: 0 opens long-lived objects.
+func (rs *rootState) previewTrace() uint64 {
+	if rs.openAll {
+		return 0
+	}
+	return rs.root
+}
+
+func (r *Runtime) snapshotArgs(id uint64, rs *rootState, args []any) {
 	if len(args) == 0 {
 		return
 	}
 	short := PreviewArgsShort(args)
 	var full string
 	if r.cfg.Snapshot != "shallow" {
-		full = PreviewArgsFull(args, root)
+		full = PreviewArgsFull(args, rs.previewTrace())
 	}
 	r.mu.Lock()
 	s := &r.slots[id&r.mask]
-	if s.id == id && r.roots[root] != nil {
+	if s.id == id && !rs.flushed {
 		s.args = short
 		if full != "" && full != short {
 			s.fullArgs = full
@@ -448,6 +463,7 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 	}
 
 	var root uint64
+	var trace uint64
 	var prevCall uint64
 	var dur float64
 	var wantFull bool
@@ -466,7 +482,12 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 	if hasErr {
 		s.flags |= flagThrew
 	}
-	wantFull = hasErr || dur >= r.cfg.MinMs || (s.flags&(flagHasEdge|flagKeep)) != 0 || r.cfg.Detail == "full" || id == root
+	wantFull = hasErr || dur >= r.cfg.MinMs || (s.flags&(flagHasEdge|flagKeep)) != 0 || id == root
+	rs := r.roots[root]
+	if rs != nil {
+		wantFull = wantFull || rs.openAll
+		trace = rs.previewTrace()
+	}
 	r.mu.Unlock()
 
 	// Snapshot return value / error outside the runtime lock (safe against concurrent mutations).
@@ -476,7 +497,7 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 	} else if len(results) == 1 {
 		shortOut = PreviewShort(results[0])
 		if wantFull && r.cfg.Snapshot != "shallow" {
-			fullOut = PreviewFull(results[0], root)
+			fullOut = PreviewFull(results[0], trace)
 		}
 	} else if len(results) > 1 {
 		// Drop trailing nil error from display if it's `(val, nil)` — cleaner for Go!
@@ -487,12 +508,12 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 		if len(display) == 1 {
 			shortOut = PreviewShort(display[0])
 			if wantFull && r.cfg.Snapshot != "shallow" {
-				fullOut = PreviewFull(display[0], root)
+				fullOut = PreviewFull(display[0], trace)
 			}
 		} else if len(display) > 1 {
 			shortOut = PreviewArgsShort(display)
 			if wantFull && r.cfg.Snapshot != "shallow" {
-				fullOut = PreviewArgsFull(display, root)
+				fullOut = PreviewArgsFull(display, trace)
 			}
 		}
 	}
@@ -501,7 +522,7 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 
 	r.mu.Lock()
 	s = &r.slots[id&r.mask]
-	if s.id == id && r.roots[root] != nil {
+	if s.id == id && rs != nil && !rs.flushed {
 		s.out = shortOut
 		if fullOut != "" && fullOut != shortOut {
 			s.fullOut = fullOut
@@ -592,8 +613,9 @@ func (r *Runtime) openStartupLocked(now float64) {
 	id := r.allocIDLocked()
 	r.startupRoot = id
 	rs := &rootState{
-		root: id,
-		wall: time.Now(),
+		root:    id,
+		wall:    time.Now(),
+		openAll: r.openAllLocked(nil),
 	}
 	r.roots[id] = rs
 	r.stats.Roots++
@@ -812,7 +834,7 @@ func (r *Runtime) forceUnderLocked(root uint64, rs *rootState, wanted string) {
 }
 
 // releaseLocked drops the values and edges held by the slots of a finished trace. A call still
-// open must not store its own afterwards: see where Enter and Exit check r.roots.
+// open must not store its own afterwards: see where Enter and Exit check that it is not flushed.
 func (r *Runtime) releaseLocked(rs *rootState) {
 	for id := rs.tail; id != 0; {
 		s := &r.slots[id&r.mask]
