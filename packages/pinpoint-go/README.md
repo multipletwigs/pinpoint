@@ -59,11 +59,4 @@ In this repository `pinpoint run` builds and uses the recorder from this directo
 
 ## Release
 
-The Go recorder has its own version. Pushing a tag is the whole release:
-
-```sh
-git tag -m "pinpoint-go 0.2.0" packages/pinpoint-go/v0.2.0
-git push origin packages/pinpoint-go/v0.2.0
-```
-
-Then set `GO_RECORDER` in `packages/pinpoint/src/go.ts` to that version, so the next `usepinpoint` release uses it. A published version cannot be changed. From v2 the module path has to end in `/v2`.
+The Go recorder has its own version and release pull request; see [CONTRIBUTING.md](../../CONTRIBUTING.md#releases).
