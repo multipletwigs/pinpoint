@@ -305,6 +305,14 @@ func (r *Runtime) Enter(site uint32, args ...any) uint64 {
 		}
 	}
 
+	// Plain values are described before the lock and stored as the slot is set up. Others need a
+	// second turn: describing them can run the app's code, and depends on the trace they are in.
+	short := "[]"
+	if isPlain(args) {
+		short = PreviewArgsShort(args)
+		args = nil
+	}
+
 	r.mu.Lock()
 	now := r.nowMs()
 	var parent uint64
@@ -363,7 +371,7 @@ func (r *Runtime) Enter(site uint32, args ...any) uint64 {
 					}
 					r.roots[id] = rs
 					r.stats.Roots++
-					r.initSlotLocked(id, site, 0, id, prevCall, now, rs)
+					r.initSlotLocked(id, site, 0, id, prevCall, now, short, rs)
 					r.mu.Unlock()
 					r.snapshotArgs(id, rs, args)
 					glsSetCall(id)
@@ -404,7 +412,7 @@ func (r *Runtime) Enter(site uint32, args ...any) uint64 {
 		rs = r.roots[root]
 	}
 
-	r.initSlotLocked(id, site, parent, root, prevCall, now, rs)
+	r.initSlotLocked(id, site, parent, root, prevCall, now, short, rs)
 	r.mu.Unlock()
 
 	r.snapshotArgs(id, rs, args)
@@ -462,6 +470,27 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 		}
 	}
 
+	// Drop trailing nil error from display if it's `(val, nil)` — cleaner for Go!
+	display := results
+	if len(results) > 1 && results[len(results)-1] == nil {
+		display = results[:len(results)-1]
+	}
+	describe := func(one func(any) string, list func([]any) string) string {
+		switch len(display) {
+		case 0:
+			return ""
+		case 1:
+			return one(display[0])
+		}
+		return list(display)
+	}
+
+	var shortOut, fullOut string
+	plain := !hasErr && isPlain(display)
+	if plain {
+		shortOut = describe(PreviewShort, PreviewArgsShort)
+	}
+
 	var root uint64
 	var trace uint64
 	var prevCall uint64
@@ -488,33 +517,27 @@ func (r *Runtime) Exit(id uint64, results ...any) {
 		wantFull = wantFull || rs.openAll
 		trace = rs.previewTrace()
 	}
+	if plain {
+		if rs != nil {
+			s.out = shortOut
+		}
+		r.finishCallLocked(root, now)
+		r.mu.Unlock()
+		glsSetCall(prevCall)
+		return
+	}
 	r.mu.Unlock()
 
 	// Snapshot return value / error outside the runtime lock (safe against concurrent mutations).
-	var shortOut, fullOut string
 	if hasErr {
 		shortOut = safeErrorString(errVal)
-	} else if len(results) == 1 {
-		shortOut = PreviewShort(results[0])
+	} else {
+		shortOut = describe(PreviewShort, PreviewArgsShort)
 		if wantFull && r.cfg.Snapshot != "shallow" {
-			fullOut = PreviewFull(results[0], trace)
-		}
-	} else if len(results) > 1 {
-		// Drop trailing nil error from display if it's `(val, nil)` — cleaner for Go!
-		display := results
-		if results[len(results)-1] == nil {
-			display = results[:len(results)-1]
-		}
-		if len(display) == 1 {
-			shortOut = PreviewShort(display[0])
-			if wantFull && r.cfg.Snapshot != "shallow" {
-				fullOut = PreviewFull(display[0], trace)
-			}
-		} else if len(display) > 1 {
-			shortOut = PreviewArgsShort(display)
-			if wantFull && r.cfg.Snapshot != "shallow" {
-				fullOut = PreviewArgsFull(display, trace)
-			}
+			fullOut = describe(
+				func(v any) string { return PreviewFull(v, trace) },
+				func(list []any) string { return PreviewArgsFull(list, trace) },
+			)
 		}
 	}
 
@@ -572,7 +595,7 @@ func (r *Runtime) allocIDLocked() uint64 {
 	return r.seq
 }
 
-func (r *Runtime) initSlotLocked(id uint64, site uint32, parent, root, prevCall uint64, now float64, rs *rootState) {
+func (r *Runtime) initSlotLocked(id uint64, site uint32, parent, root, prevCall uint64, now float64, args string, rs *rootState) {
 	slot := &r.slots[id&r.mask]
 	*slot = callSlot{
 		id:          id,
@@ -582,7 +605,7 @@ func (r *Runtime) initSlotLocked(id uint64, site uint32, parent, root, prevCall 
 		prevCall:    prevCall,
 		prevInTrace: rs.tail,
 		t0:          now,
-		args:        "[]",
+		args:        args,
 	}
 	rs.tail = id
 	rs.pending++

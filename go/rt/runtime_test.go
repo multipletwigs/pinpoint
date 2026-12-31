@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -533,4 +535,187 @@ func TestDetailRuleStoresFullValues(t *testing.T) {
 			}
 		})
 	}
+}
+
+type (
+	namedInt    int
+	namedString string
+	textInt     int
+	errString   string
+	ptrErr      struct{ msg string }
+	ctxErr      struct{ context.Context }
+)
+
+func (textInt) String() string    { return "a Stringer" }
+func (e errString) Error() string { return string(e) }
+func (e *ptrErr) Error() string   { return e.msg }
+func (ctxErr) Error() string      { return "a context that is an error" }
+
+func TestPlainValuesHaveOnePreview(t *testing.T) {
+	var nilErr *ptrErr
+	var nilPool *shownObj
+	var nilCtx *ctxErr
+	n := 7
+	plain := []any{
+		nil, true, false, 0, -1, int8(-8), int16(16), int32(-32), int64(1) << 62, uint(1), uint8(255), uint16(16), uint32(32), uint64(1) << 63, uintptr(9),
+		float32(0.1), 1e300, math.NaN(), math.Inf(-1), math.Copysign(0, -1),
+		"", "undefined", "tab\t \"quoted\" \\ \x00 \xff", strings.Repeat("a", 79), strings.Repeat("a", 80),
+		strings.Repeat("é", 40), strings.Repeat("\x00", 80), strings.Repeat("\xff", 80), strings.Repeat("\U0010ffff", 20),
+		context.Background(), context.WithValue(context.Background(), traceCtxKey{}, uint64(1)), ctxErr{}, nilCtx,
+	}
+	other := []any{
+		strings.Repeat("a", 81), strings.Repeat("é", 40) + "a", strings.Repeat("é", 41), strings.Repeat("\x00", 81),
+		namedInt(1), namedString("a"), textInt(1), time.Second, time.Unix(0, 0), errString("e"), &ptrErr{"e"}, errors.New("e"),
+		nilErr, nilPool, &n, &shownObj{}, shownObj{}, []int{1}, []byte("a"), [2]int{}, map[string]int{"a": 1}, func() {}, make(chan int), 1i,
+	}
+	same := func(values ...any) {
+		t.Helper()
+		if !isPlain(values) {
+			t.Errorf("%#v should be plain", values)
+		}
+		short, full := PreviewArgsShort(values), PreviewArgsFull(values, 1)
+		if short != full {
+			t.Errorf("args differ: %s, in full %s", short, full)
+		}
+		if len(values) == 1 && PreviewShort(values[0]) != PreviewFull(values[0], 1) {
+			t.Errorf("result differs: %s, in full %s", PreviewShort(values[0]), PreviewFull(values[0], 1))
+		}
+	}
+	same()
+	for i, v := range plain {
+		same(v)
+		at := func(n int) any { return plain[(i+n)%len(plain)] }
+		same(v, at(1), at(2), at(3))
+		if isPlain([]any{v, at(1), at(2), at(3), at(4)}) {
+			t.Error("the short preview leaves out the fifth value")
+		}
+	}
+	for _, v := range other {
+		if isPlain([]any{v}) || isPlain([]any{1, v}) {
+			t.Errorf("%T %v should not be plain", v, v)
+		}
+	}
+}
+
+// calling is an error whose message is made by an instrumented function.
+type calling struct {
+	r    *Runtime
+	site uint32
+}
+
+func (e calling) Error() string {
+	id := e.r.Enter(e.site, "inside")
+	e.r.Exit(id, "inside")
+	return fmt.Sprintf("recorded as %d", id)
+}
+
+func TestPlainAndOtherCallsKeepTheirOrder(t *testing.T) {
+	r, lines, site := newTestRuntime(t, 12)
+	r.cfg.Detail = "full"
+	obj := &shownObj{a: 1}
+	err := calling{r, site}
+	r.cfg.MinMs = 0
+	var want strings.Builder
+	var visit func(depth int) string
+	visit = func(depth int) string {
+		var out strings.Builder
+		for i, args := range [][]any{{depth, "plain"}, {obj, depth}, {err}, nil, {context.Background(), depth}} {
+			id := r.Enter(site, args...)
+			if i == 2 {
+				out.WriteString("[recorded as 0](") // the recorder does not record what it calls itself
+			} else {
+				fmt.Fprintf(&out, "%s(", PreviewArgsShort(args))
+			}
+			if depth > 0 {
+				out.WriteString(visit(depth - 1))
+			}
+			switch i {
+			case 0:
+				r.Exit(id, depth, nil)
+				fmt.Fprintf(&out, ")%d ", depth)
+			case 1:
+				r.Exit(id, obj, nil)
+				fmt.Fprintf(&out, ")%s ", PreviewShort(obj))
+			case 2:
+				r.Exit(id, 0, err)
+				out.WriteString(")!recorded as 0 ")
+			case 3:
+				r.Exit(id)
+				out.WriteString(") ")
+			case 4:
+				r.Exit(id, depth, "b", nil)
+				fmt.Fprintf(&out, `)[%d, "b"] `, depth)
+			}
+		}
+		return out.String()
+	}
+	root := r.Enter(site, "root")
+	want.WriteString(visit(2))
+	r.Exit(root)
+	r.flush(root)
+
+	var rec TraceRecord
+	if err := json.Unmarshal([]byte((*lines)[0]), &rec); err != nil {
+		t.Fatal(err)
+	}
+	var read func(n *TraceNode) string
+	read = func(n *TraceNode) string {
+		var out strings.Builder
+		for _, c := range n.Children {
+			fmt.Fprintf(&out, "%s(%s)", c.Args, read(c))
+			if c.Ret != nil {
+				out.WriteString(*c.Ret)
+			}
+			if c.Err != nil {
+				out.WriteString("!" + *c.Err)
+			}
+			out.WriteString(" ")
+		}
+		return out.String()
+	}
+	if got := read(rec.Tree); got != want.String() {
+		t.Errorf("recorded %s\nwant %s", got, want.String())
+	}
+	if rec.Calls != 1+5+25+125 {
+		t.Errorf("expected 156 calls, got %d", rec.Calls)
+	}
+}
+
+func TestPlainCallsAreDescribedOnce(t *testing.T) {
+	r, _, site := newTestRuntime(t, 12)
+	root := r.Enter(site)
+	args := []any{context.Background(), "ord_123", 42}
+	once := testing.AllocsPerRun(100, func() { PreviewArgsShort(args) })
+	empty := testing.AllocsPerRun(100, func() { r.Exit(r.Enter(site)) })
+	if got := testing.AllocsPerRun(100, func() { r.Exit(r.Enter(site, args...), true) }) - empty; got != once {
+		t.Errorf("describing a call made %v allocations, its short preview %v", got, once)
+	}
+	r.Exit(root)
+}
+
+func TestTracesWrittenWhileCallsRun(t *testing.T) {
+	r, _, site := newTestRuntime(t, 8) // small, so slots are reused all the time
+	r.emit = func(string) {}
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			obj := &shownObj{a: g}
+			for i := 0; i < 300; i++ {
+				glsSetCall(0)
+				root := r.Enter(site, i, "plain")
+				other := r.Enter(site, obj)
+				r.addEdgeToCall(other, &Edge{Kind: "http"})
+				if i%10 == 0 {
+					r.FlushAll()
+				}
+				r.Exit(other, obj, nil)
+				r.Exit(root, i)
+			}
+		}()
+	}
+	wg.Wait()
+	r.FlushAll()
+	expectNothingHeld(t, r)
 }

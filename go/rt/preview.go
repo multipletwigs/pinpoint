@@ -180,6 +180,27 @@ func PreviewArgsFull(args []any, traceID uint64) string {
 	return formatArgList(args, fullDepth, &lim)
 }
 
+// isPlain tells whether the full preview of values is certain to be the same as the short one, and
+// neither runs code of the app: few enough to all be shown, and each a context, nil, or a string
+// that is not cut or a number of a built-in type.
+func isPlain(values []any) bool {
+	if len(values) > shortLimits.items {
+		return false
+	}
+	for _, v := range values {
+		switch v := v.(type) {
+		case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, uintptr, float32, float64, context.Context:
+		case string:
+			if len(v) > shortLimits.strLen {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func formatArgList(args []any, depth int, lim *previewLimits) string {
 	var b strings.Builder
 	b.WriteByte('[')
