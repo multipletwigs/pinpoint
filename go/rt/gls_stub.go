@@ -79,3 +79,5 @@ func registerRuntimeExit(fn func()) {
 	exitHooks = append(exitHooks, fn)
 	stubMu.Unlock()
 }
+
+func mainFile() string { return "" }

@@ -152,6 +152,7 @@ A `pinpoint.json` in the directory you run from, or one above it, sets where tra
 
 - With `apps`, only processes started in the package that holds an app's first directory are recorded, under that name. Code in all of the app's directories is recorded. Every other process loads the recorder and does nothing.
 - Two apps that share a directory (an API and a worker) are told apart by the package script that starts each: `"worker": { "dirs": ["apps/api/src", "packages"], "script": "dev:worker" }`. An app with a `script` is only recorded for processes that script started.
+- A Go program is the app whose directories hold its `main` package, wherever it was built or started: with `"api": ["cmd/api", "internal"]`, `go run ./cmd/api` in the top directory is `api`. So list the directory of the `main` package. If no app has it, the program is the app whose first directory is in the same Go module or npm package, below the directory of `pinpoint.json`. A `script` works as above, so that app is not recorded under a plain `go run`. A binary that was built outside the project and matches no app is recorded all the same.
 - To record on every `pnpm dev`, put `pinpoint run` in front of the script's command, and keep the old command under another name for a run without recording:
   ```json
   "dev": "pinpoint run turbo run dev",
