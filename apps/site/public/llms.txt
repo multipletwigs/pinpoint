@@ -5,7 +5,7 @@
 Site: https://usepinpoint.dev
 Source: https://github.com/multipletwigs/pinpoint
 npm: https://www.npmjs.com/package/usepinpoint
-Go module: `github.com/multipletwigs/pinpoint/packages/pinpoint-go`
+Go module: `usepinpoint.dev/go/v2`
 
 ## Install
 
@@ -18,7 +18,7 @@ Go module: `github.com/multipletwigs/pinpoint/packages/pinpoint-go`
   ```
 - **Standalone Go binary (Go 1.24+, no edits to app source or `go.mod`):**
   ```sh
-  go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest
+  go install usepinpoint.dev/go/v2/cmd/pinpoint-go@latest
   pinpoint-go run go run .
   pinpoint-go run go test -race -v ./...
   ```
@@ -136,5 +136,5 @@ Multiple apps (monorepo or polyglot Node.js + Go):
 ## Links
 
 - [Reference docs](https://github.com/multipletwigs/pinpoint/blob/main/docs/reference.md)
-- [Go recorder docs](https://github.com/multipletwigs/pinpoint/blob/main/packages/pinpoint-go/README.md)
+- [Go recorder docs](https://github.com/multipletwigs/pinpoint/blob/main/go/README.md)
 - [Examples](https://github.com/multipletwigs/pinpoint/tree/main/examples)

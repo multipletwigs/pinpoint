@@ -10,12 +10,12 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/shim"
-	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/toolexec"
+	"usepinpoint.dev/go/v2/internal/shim"
+	"usepinpoint.dev/go/v2/internal/toolexec"
 )
 
-// version is the release this was installed from (`go install ...@v0.2.0`), or "devel" for a local
-// build. The Node.js CLI compares it with the release it needs.
+// version is the release this was installed from (`go install ...@v2.2.0`), or "devel" for a local
+// build. The Node.js CLI checks that it has the same major and minor version.
 func version() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok || !strings.HasPrefix(info.Main.Version, "v") {
@@ -27,7 +27,7 @@ func version() string {
 const usage = `pinpoint-go: zero-code-change compile-time execution tracer for Go
 
 Install:
-  go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest
+  go install usepinpoint.dev/go/v2/cmd/pinpoint-go@latest
 
 Usage:
   pinpoint-go run <command> [args...]   Record any Go command (go run, go test, go build, air)

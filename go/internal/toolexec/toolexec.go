@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/astwrap"
-	"github.com/multipletwigs/pinpoint/packages/pinpoint-go/internal/importcfg"
+	"usepinpoint.dev/go/v2/internal/astwrap"
+	"usepinpoint.dev/go/v2/internal/importcfg"
 )
 
-const ModulePrefix = "github.com/multipletwigs/pinpoint/packages/pinpoint-go"
+const ModulePrefix = "usepinpoint.dev/go/v2"
 
 // Main executes the -toolexec wrapper for a single Go toolchain invocation.
 func Main(rawArgs []string) {

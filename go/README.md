@@ -7,7 +7,7 @@ Zero-code-change compile-time execution tracer for Go, producing the exact same 
 ### Standalone Go binary (`go install`)
 
 ```sh
-go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest
+go install usepinpoint.dev/go/v2/cmd/pinpoint-go@latest
 ```
 
 Record any Go app or test suite with no changes to your source files or `go.mod`:
@@ -28,7 +28,7 @@ npx usepinpoint view
 
 ### Through `usepinpoint` (Node.js + Go monorepos)
 
-`usepinpoint` installs the `pinpoint-go` release it was tested with on the first run that uses Go, and keeps it in your user cache directory. A `pinpoint-go` on your `PATH` is used instead if it is that same release:
+`usepinpoint` installs the newest `pinpoint-go` with its own major and minor version on the first run that uses Go, and keeps it in your user cache directory. A `pinpoint-go` on your `PATH` is used instead if those two numbers match:
 
 ```sh
 npx usepinpoint run go run .
@@ -50,13 +50,13 @@ npx usepinpoint run go test -race ./...
 ## Local development
 
 ```sh
-cd packages/pinpoint-go
-make build
-make test
+cd go
+go build ./cmd/pinpoint-go
+go test -race ./...
 ```
 
 In this repository `pinpoint run` builds and uses the recorder from this directory.
 
 ## Release
 
-The Go recorder has its own version and release pull request; see [CONTRIBUTING.md](../../CONTRIBUTING.md#releases).
+See [CONTRIBUTING.md](../CONTRIBUTING.md#versions).

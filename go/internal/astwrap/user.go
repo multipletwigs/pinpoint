@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const RTImportPath = "github.com/multipletwigs/pinpoint/packages/pinpoint-go/rt"
+const RTImportPath = "usepinpoint.dev/go/v2/rt"
 
 type textEdit struct {
 	start int

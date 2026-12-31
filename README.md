@@ -22,7 +22,7 @@ npm install --save-dev usepinpoint
 Standalone Go binary (0 Go dependencies):
 
 ```sh
-go install github.com/multipletwigs/pinpoint/packages/pinpoint-go/cmd/pinpoint-go@latest
+go install usepinpoint.dev/go/v2/cmd/pinpoint-go@latest
 pinpoint-go run go run .
 ```
 

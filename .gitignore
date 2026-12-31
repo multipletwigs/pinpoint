@@ -1,6 +1,6 @@
 node_modules/
 dist/
-packages/pinpoint-go/bin/
+go/bin/
 *.jsonl
 *.jsonl.meta.json
 *.jsonl.human.json
