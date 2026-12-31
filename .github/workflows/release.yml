@@ -1,8 +1,9 @@
 name: Release
 
 # Keeps a release pull request open for each package, from the feat: and fix: commits on main.
-# Merging one tags that version. For usepinpoint this then publishes to npm in the same run, because
-# a tag made with GITHUB_TOKEN does not start another workflow.
+# Merging one tags that version. For usepinpoint this then publishes to npm in the same run.
+# The pull requests come from the whimsybot GitHub App, so CI runs on them: it does not run on those
+# that GITHUB_TOKEN opens.
 #
 # npm trusts this file by name (package settings, Trusted publishing), so there is no npm token.
 # Renaming it breaks publishing until the setting on npmjs.com is changed too.
@@ -17,18 +18,25 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     concurrency: release-please
-    permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+    permissions: {}
     outputs:
       npm: ${{ steps.release.outputs['packages/pinpoint--release_created'] }}
       npm-tag: ${{ steps.release.outputs['packages/pinpoint--tag_name'] }}
       go: ${{ steps.release.outputs['packages/pinpoint-go--release_created'] }}
       go-version: ${{ steps.release.outputs['packages/pinpoint-go--version'] }}
     steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: whimsybot
+        with:
+          client-id: ${{ vars.WHIMSYBOT_CLIENT_ID }}
+          private-key: ${{ secrets.WHIMSYBOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
+        with:
+          token: ${{ steps.whimsybot.outputs.token }}
 
   test:
     needs: release-please
@@ -60,18 +68,26 @@ jobs:
     needs: release-please
     if: needs.release-please.outputs.go == 'true'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
+    permissions: {}
     env:
-      GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.release-please.outputs.go-version }}
     steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: whimsybot
+        with:
+          client-id: ${{ vars.WHIMSYBOT_CLIENT_ID }}
+          private-key: ${{ secrets.WHIMSYBOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
+        with:
+          token: ${{ steps.whimsybot.outputs.token }}
+      - env:
+          GH_TOKEN: ${{ steps.whimsybot.outputs.token }}
+        run: |
           title="fix: use Go recorder $VERSION"
           sed -i "s/GO_RECORDER = \".*\"/GO_RECORDER = \"$VERSION\"/" packages/pinpoint/src/go.ts
           git switch -c "go-recorder-$VERSION"
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -am "$title"
+          git -c user.name="whimsybot[bot]" -c user.email="whimsybot[bot]@users.noreply.github.com" commit -am "$title"
           git push origin "go-recorder-$VERSION"
           gh pr create --title "$title" --body "Go recorder $VERSION is released. Merging this puts it in the next usepinpoint release."
