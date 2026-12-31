@@ -1,40 +1,77 @@
 name: Release
 
+# Keeps a release pull request open for each package, from the feat: and fix: commits on main.
+# Merging one tags that version. For usepinpoint this then publishes to npm in the same run, because
+# a tag made with GITHUB_TOKEN does not start another workflow.
+#
 # npm trusts this file by name (package settings, Trusted publishing), so there is no npm token.
 # Renaming it breaks publishing until the setting on npmjs.com is changed too.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
 
 jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    concurrency: release-please
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      npm: ${{ steps.release.outputs['packages/pinpoint--release_created'] }}
+      npm-tag: ${{ steps.release.outputs['packages/pinpoint--tag_name'] }}
+      go: ${{ steps.release.outputs['packages/pinpoint-go--release_created'] }}
+      go-version: ${{ steps.release.outputs['packages/pinpoint-go--version'] }}
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+
   test:
+    needs: release-please
+    if: needs.release-please.outputs.npm == 'true'
     uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: test
+    needs: [release-please, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.npm-tag }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check that the tag matches package.json
-        working-directory: packages/pinpoint
-        run: |
-          version="v$(node -p "require('./package.json').version")"
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($version)"
-            exit 1
-          fi
       - run: pnpm install --frozen-lockfile
       - run: npm publish
         working-directory: packages/pinpoint
+
+  # usepinpoint names the Go recorder release it installs, so a new one needs a pull request there.
+  use-go-recorder:
+    needs: release-please
+    if: needs.release-please.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.release-please.outputs.go-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          title="fix: use Go recorder $VERSION"
+          sed -i "s/GO_RECORDER = \".*\"/GO_RECORDER = \"$VERSION\"/" packages/pinpoint/src/go.ts
+          git switch -c "go-recorder-$VERSION"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -am "$title"
+          git push origin "go-recorder-$VERSION"
+          gh pr create --title "$title" --body "Go recorder $VERSION is released. Merging this puts it in the next usepinpoint release."
