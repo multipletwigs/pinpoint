@@ -17,6 +17,7 @@ const (
 	longLivedTag = " [long-lived]"
 	fullDepth    = 8
 	fullChars    = 20000
+	sweepMin     = 4096
 )
 
 type previewLimits struct {
@@ -38,6 +39,9 @@ var (
 	// using Go 1.24 weak.Pointer so we never retain objects or collide on reused addresses.
 	longLivedMu sync.Mutex
 	firstShown  = map[weak.Pointer[byte]]uint64{}
+	// sweepAt is the size at which firstShown next drops collected objects. It is twice what the last
+	// sweep kept, so that a new object does not cost a walk over the whole map while many are alive.
+	sweepAt = sweepMin
 
 	// opaqueTypeCache caches whether a struct type contains synchronization primitives
 	// (sync.Mutex, sync.RWMutex, sync.Map, atomic.*, etc.) and must never be walked concurrently.
@@ -127,12 +131,16 @@ func checkLongLived(ptr unsafe.Pointer, traceID uint64) bool {
 	if first, ok := firstShown[wp]; ok {
 		return first != traceID
 	}
-	if len(firstShown) >= 4096 {
-		for k := range firstShown {
-			if k.Value() == nil {
-				delete(firstShown, k)
+	if len(firstShown) >= sweepAt {
+		// A new map, because one that entries are deleted from keeps its size.
+		live := map[weak.Pointer[byte]]uint64{}
+		for k, first := range firstShown {
+			if k.Value() != nil {
+				live[k] = first
 			}
 		}
+		firstShown = live
+		sweepAt = max(sweepMin, 2*len(live))
 	}
 	firstShown[wp] = traceID
 	return false

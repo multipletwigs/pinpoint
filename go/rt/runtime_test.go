@@ -8,10 +8,13 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
+	"weak"
 )
 
 func TestRuntimeSpineAndQuickCalls(t *testing.T) {
@@ -263,5 +266,86 @@ func TestCutBodiesAndCallsWithoutResults(t *testing.T) {
 	}
 	if want := `"first":{"args":"[0]"},"last":{"args":"[1]"}`; !strings.Contains(lines[0], want) {
 		t.Errorf("expected %s in %s", want, lines[0])
+	}
+}
+
+type shownObj struct{ a, b, c, d int }
+
+// resetFirstShown gives a test the long-lived objects to itself.
+func resetFirstShown(t *testing.T) {
+	reset := func() {
+		longLivedMu.Lock()
+		firstShown, sweepAt = map[weak.Pointer[byte]]uint64{}, sweepMin
+		longLivedMu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+func showObjects(n int, trace uint64) []*shownObj {
+	objs := make([]*shownObj, n)
+	for i := range objs {
+		objs[i] = &shownObj{a: i}
+		checkLongLived(unsafe.Pointer(objs[i]), trace)
+	}
+	return objs
+}
+
+func TestLongLivedSweepIsRareAndShrinks(t *testing.T) {
+	resetFirstShown(t)
+	// With this many alive, the map is walked once per doubling, not once per new object.
+	// An entry for no object is dropped by every sweep, so it shows when there was one.
+	var none weak.Pointer[byte]
+	sweeps := 0
+	var live []*shownObj
+	for i := 0; i < 10*sweepMin; i++ {
+		firstShown[none] = 1
+		live = append(live, showObjects(1, 1)...)
+		if _, ok := firstShown[none]; !ok {
+			sweeps++
+		}
+	}
+	delete(firstShown, none)
+	if len(firstShown) != len(live) || sweeps != 4 {
+		t.Fatalf("expected %d objects and 4 sweeps, got %d and %d", len(live), len(firstShown), sweeps)
+	}
+	for _, o := range live {
+		if !checkLongLived(unsafe.Pointer(o), 2) {
+			t.Fatal("an object that is still alive was forgotten")
+		}
+	}
+	runtime.KeepAlive(live)
+
+	// Once they are gone, the next sweep forgets them and later ones come early again.
+	live = nil
+	runtime.GC()
+	for before := sweepAt; sweepAt == before; {
+		showObjects(1000, 3)
+		runtime.GC()
+	}
+	if sweepAt != sweepMin || len(firstShown) > 2000 {
+		t.Fatalf("expected a small map after the objects were collected, got %d entries, next sweep at %d", len(firstShown), sweepAt)
+	}
+}
+
+func TestLongLivedReusedAddress(t *testing.T) {
+	resetFirstShown(t)
+	seen := map[uintptr]bool{}
+	reused := 0
+	for trace := uint64(1); reused < 100; trace++ {
+		if trace == 1000 {
+			t.Fatal("no address was reused, so this test shows nothing")
+		}
+		for i := 0; i < 1000; i++ {
+			o := &shownObj{a: i}
+			if checkLongLived(unsafe.Pointer(o), trace) {
+				t.Fatal("a new object was taken for the one that had its address before")
+			}
+			if seen[uintptr(unsafe.Pointer(o))] {
+				reused++
+			}
+			seen[uintptr(unsafe.Pointer(o))] = true
+		}
+		runtime.GC()
 	}
 }
